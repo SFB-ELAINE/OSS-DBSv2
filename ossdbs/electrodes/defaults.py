@@ -199,7 +199,7 @@ default_electrode_parameters = {
     "PINSMedicalL303": PINSMedicalParameters(
         tip_length=1.5,
         contact_length=3.0,
-        contact_spacing=3.0,
+        contact_spacing=4.0,
         lead_diameter=1.3,
         total_length=400.0,
     ),
