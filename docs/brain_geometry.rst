@@ -81,6 +81,13 @@ the model. The resulting regions are named ``EncapsulationLayer_N`` (volume)
 and ``EncapsulationLayerSurface_N`` (outer surface), where *N* is the
 electrode index.
 
+In pathway activation modelling, each axon gets a status: ``0`` (simulated),
+``-1`` (a point in the encapsulation layer), ``-2`` (a point in CSF) or ``-3``
+(a point outside the domain, e.g. inside the electrode). Only status ``0`` is
+simulated, and the encapsulation layer wins over CSF. Versions up to 0.5.9
+never detected the layer and used ``-1`` for axons outside the domain, so
+with a nonzero thickness activation results change.
+
 Practical considerations
 ------------------------
 

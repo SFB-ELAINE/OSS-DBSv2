@@ -542,7 +542,8 @@ class NeuronSimulator(ABC):
             contains datasets that describe geometries for all neuron (axons)
         pre_status: numpy.ndarray
             vector of initial neuron (axon) statuses
-            (0: available for probing, -1: intersected with electrode, -2: inside CSF)
+            (0: available for probing, -1: inside encapsulation layer, -2: inside CSF,
+            -3: outside the domain, e.g. through the electrode)
         pathway_name: str, optional
             Name of pathway
         pathway_idx: int
@@ -612,7 +613,7 @@ class NeuronSimulator(ABC):
                 3,
             ] = neuron_data.attrs["inx"]
 
-            # Skip neurons flagged with CSF or electrode intersection
+            # Skip neurons that are not simulated (status != 0)
             if pre_status[neuron_index] != 0:
                 Axon_Lead_DBS[
                     neuron_index * n_segments_actual : (neuron_index + 1)
@@ -728,7 +729,9 @@ class NeuronSimulator(ABC):
             100.0 * Activated_models / float(orig_N_neurons), 2
         )
         percent_damaged = np.round(
-            100.0 * np.sum(np.isclose(pre_status, -1.0)) / float(orig_N_neurons), 2
+            # -1 encapsulation layer and -3 outside the domain, as Lead-DBS counts them
+            100.0 * np.sum(np.isin(pre_status, (-1, -3))) / float(orig_N_neurons),
+            2,
         )
         percent_csf = np.round(
             100.0 * np.sum(np.isclose(pre_status, -2.0)) / float(orig_N_neurons), 2
