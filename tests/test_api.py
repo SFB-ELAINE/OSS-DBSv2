@@ -221,6 +221,7 @@ class TestGeneratePointModels:
                     "Active": True,
                     "FileName": "test_pathway.h5",
                     "ExportField": True,
+                    "SimulateAxonsInEncapsulationLayer": False,
                 },
                 "Lattice": {"Active": False},
                 "VoxelLattice": {"Active": False},
@@ -228,7 +229,9 @@ class TestGeneratePointModels:
         }
         result = generate_point_models(settings)
         assert len(result) == 1
-        mock_pathway.assert_called_once_with("test_pathway.h5", export_field=True)
+        mock_pathway.assert_called_once_with(
+            "test_pathway.h5", export_field=True, simulate_axons_in_encap=False
+        )
 
     def test_multiple_point_models(self):
         """Test multiple point models active."""

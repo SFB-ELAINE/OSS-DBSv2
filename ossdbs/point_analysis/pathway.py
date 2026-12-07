@@ -61,10 +61,17 @@ class Pathway(PointModel):
         name: str
         axons: list["Pathway.Axon"]
 
-    def __init__(self, input_path: str, export_field: bool = False) -> None:
+    def __init__(
+        self,
+        input_path: str,
+        export_field: bool = False,
+        simulate_axons_in_encap: bool = True,
+    ) -> None:
         # identifiers
         self._name = "PAM"
         self._export_field = export_field
+        # if False, axons in the encapsulation layer get status -1 and are skipped
+        self._simulate_axons_in_encap = simulate_axons_in_encap
 
         # path from where to read model
         self._path = input_path
@@ -303,15 +310,21 @@ class Pathway(PointModel):
         inside_encap: np.ndarray
             The array contains 1 if the corresponding point is
             inside the encapsulation layer, 0 otherwise.
+
+        Notes
+        -----
+        The encapsulation layer is only checked if `simulate_axons_in_encap`
+        is False. It then wins over CSF.
         """
+        check_encap = not self._simulate_axons_in_encap
         idx_axon = 0
         for population in self._populations:
             for axon in sorted(population.axons, key=lambda x: int(x.name[4:])):
                 if axon.status != -3:
                     axon_length = axon.points.shape[0]
                     rows = slice(idx_axon, idx_axon + axon_length)
-                    # encapsulation wins over CSF, whichever end the axon starts at
-                    if np.any(inside_encap[rows]):
+                    # checks the whole axon, so point order does not matter
+                    if check_encap and np.any(inside_encap[rows]):
                         axon.status = -1
                     elif np.any(inside_csf[rows]):
                         axon.status = -2

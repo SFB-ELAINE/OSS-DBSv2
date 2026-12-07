@@ -83,24 +83,34 @@ def test_filter_for_geometry(h5_file_1_pathway):
     assert [axon.status for axon in pathway._populations[0].axons] == [0, -3]
 
 
-def test_filter_csf_encap(h5_file_1_pathway):
-    pathway = Pathway(h5_file_1_pathway)
+@pytest.mark.parametrize(
+    "simulate_axons_in_encap, encap_status", [(True, 0), (False, -1)]
+)
+def test_filter_csf_encap(h5_file_1_pathway, simulate_axons_in_encap, encap_status):
+    pathway = Pathway(
+        h5_file_1_pathway, simulate_axons_in_encap=simulate_axons_in_encap
+    )
     # 4 points, first two are axon0, last two axon1
     inside_csf = np.array([0, 1, 0, 0])
     inside_encap = np.array([0, 0, 1, 0])
     pathway.filter_csf_encap(inside_csf, inside_encap)
     pop = pathway._populations[0]
     assert pop.axons[0].status == -2  # axon0: one point in csf
-    assert pop.axons[1].status == -1  # axon1: one point in encap
+    assert pop.axons[1].status == encap_status  # axon1: one point in encap
 
 
-def test_filter_csf_encap_prefers_encap_regardless_of_point_order(h5_file_1_pathway):
-    pathway = Pathway(h5_file_1_pathway)
+@pytest.mark.parametrize("simulate_axons_in_encap, status", [(True, -2), (False, -1)])
+def test_filter_csf_encap_both_regions_ignores_point_order(
+    h5_file_1_pathway, simulate_axons_in_encap, status
+):
+    pathway = Pathway(
+        h5_file_1_pathway, simulate_axons_in_encap=simulate_axons_in_encap
+    )
     # each axon touches both; axon0 reaches CSF first, axon1 the encapsulation layer
     inside_csf = np.array([1, 0, 0, 1])
     inside_encap = np.array([0, 1, 1, 0])
     pathway.filter_csf_encap(inside_csf, inside_encap)
-    assert [axon.status for axon in pathway._populations[0].axons] == [-1, -1]
+    assert [axon.status for axon in pathway._populations[0].axons] == [status] * 2
 
 
 @pytest.fixture
@@ -137,7 +147,7 @@ def export_potentials(pathway, potential, out_file):
 
 def test_encap_axon_does_not_shift_potential_export(h5_file_3_axons, tmp_path):
     """An encapsulation axon keeps its rows, so later axons get their own potential."""
-    pathway = Pathway(h5_file_3_axons)
+    pathway = Pathway(h5_file_3_axons, simulate_axons_in_encap=False)
     inside_encap = np.zeros(6, dtype=int)
     inside_encap[0] = 1  # axon0 touches the encapsulation layer
     pathway.filter_csf_encap(np.zeros(6, dtype=int), inside_encap)
@@ -152,7 +162,7 @@ def test_encap_axon_does_not_shift_potential_export(h5_file_3_axons, tmp_path):
 
 def test_outside_and_encap_axons_export(h5_file_3_axons, tmp_path):
     """Outside the domain (-3) owns no rows; encapsulation (-1) does."""
-    pathway = Pathway(h5_file_3_axons)
+    pathway = Pathway(h5_file_3_axons, simulate_axons_in_encap=False)
     points = np.array([[i, j, j] for i in range(3) for j in range(2)], dtype=float)
     mask = np.zeros_like(points, dtype=bool)
     mask[0:2] = True  # axon0 lies outside the domain
@@ -173,7 +183,7 @@ def test_outside_and_encap_axons_export(h5_file_3_axons, tmp_path):
 
 def test_encap_axon_does_not_shift_next_population(h5_file_2_pathway, tmp_path):
     """The export cursor runs across populations, so a shift would reach pop2."""
-    pathway = Pathway(h5_file_2_pathway)
+    pathway = Pathway(h5_file_2_pathway, simulate_axons_in_encap=False)
     inside_encap = np.zeros(10, dtype=int)
     inside_encap[0] = 1  # pop1/axon0
     pathway.filter_csf_encap(np.zeros(10, dtype=int), inside_encap)
@@ -202,7 +212,7 @@ def test_encap_axon_does_not_shift_next_population(h5_file_2_pathway, tmp_path):
 
 def test_filter_for_geometry_resets_status(h5_file_1_pathway):
     """StimSets prepare the same axons again; an earlier mark must not stick."""
-    pathway = Pathway(h5_file_1_pathway)
+    pathway = Pathway(h5_file_1_pathway, simulate_axons_in_encap=False)
     data = np.array([[0, 0, 0], [1, 1, 1], [2, 2, 2], [3, 3, 3]])
     outside = np.ma.MaskedArray(data, mask=np.zeros_like(data, dtype=bool))
     outside.mask[2:] = True

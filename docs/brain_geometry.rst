@@ -84,9 +84,10 @@ electrode index.
 In pathway activation modelling, each axon gets a status: ``0`` (simulated),
 ``-1`` (a point in the encapsulation layer), ``-2`` (a point in CSF) or ``-3``
 (a point outside the domain, e.g. inside the electrode). Only status ``0`` is
-simulated, and the encapsulation layer wins over CSF. Versions up to 0.5.9
-never detected the layer and used ``-1`` for axons outside the domain, so
-with a nonzero thickness activation results change.
+simulated. By default, axons in the encapsulation layer are simulated like any
+other axon. If ``PointModel.Pathway.SimulateAxonsInEncapsulationLayer`` is
+``false``, they get ``-1`` instead, which then takes precedence over CSF.
+Versions up to 0.5.9 used ``-1`` for axons outside the domain.
 
 Practical considerations
 ------------------------
