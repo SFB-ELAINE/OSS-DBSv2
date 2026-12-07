@@ -8,7 +8,7 @@
     "Dimension": {
       "x[mm]": 40.0,
       "y[mm]": 40.0,
-      "z[mm]": 40.0
+      "z[mm]": 60.0
     },
     "Shape": "Ellipsoid"
   },
