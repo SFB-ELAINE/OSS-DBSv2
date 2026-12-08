@@ -40,7 +40,9 @@ class Pathway(PointModel):
 
         name: str
         points: np.ndarray
-        status: int  # 0 - normal, -1 - outside domain/encap, -2 - csf
+        # 0 - normal, -1 - encapsulation layer, -2 - CSF, -3 - outside domain
+        # (-3 axons are dropped from the lattice and own no rows in the results)
+        status: int
         orig_inx: int  # "original" indices of streamlines
 
     @dataclass
@@ -59,10 +61,17 @@ class Pathway(PointModel):
         name: str
         axons: list["Pathway.Axon"]
 
-    def __init__(self, input_path: str, export_field: bool = False) -> None:
+    def __init__(
+        self,
+        input_path: str,
+        export_field: bool = False,
+        simulate_axons_in_encap: bool = True,
+    ) -> None:
         # identifiers
         self._name = "PAM"
         self._export_field = export_field
+        # if False, axons in the encapsulation layer get status -1 and are skipped
+        self._simulate_axons_in_encap = simulate_axons_in_encap
 
         # path from where to read model
         self._path = input_path
@@ -172,7 +181,8 @@ class Pathway(PointModel):
             ]
             sub_group.create_dataset("Location", data=location.astype("S"))
             status_list.append(axon.status)
-            if axon.status != -1:
+            # every axon but -3 owns its rows, even if it is not simulated
+            if axon.status != -3:
                 end = start + len(axon.points)
                 # export potential
                 potential = data.potential[start:end]
@@ -249,8 +259,10 @@ class Pathway(PointModel):
                         axon_outside = True
                         break
                 if axon_outside:
-                    axon.status = -1
+                    axon.status = -3
                 else:
+                    # reset, as StimSets prepare the same axons for every contact
+                    axon.status = 0
                     # Fill all_points for this axon
                     all_points[point_idx : point_idx + axon_length, 0] = x.data[
                         idx_axon : idx_axon + axon_length
@@ -298,19 +310,24 @@ class Pathway(PointModel):
         inside_encap: np.ndarray
             The array contains 1 if the corresponding point is
             inside the encapsulation layer, 0 otherwise.
+
+        Notes
+        -----
+        The encapsulation layer is only checked if `simulate_axons_in_encap`
+        is False. It then wins over CSF.
         """
+        check_encap = not self._simulate_axons_in_encap
         idx_axon = 0
         for population in self._populations:
             for axon in sorted(population.axons, key=lambda x: int(x.name[4:])):
-                if axon.status != -1:
+                if axon.status != -3:
                     axon_length = axon.points.shape[0]
-                    for idx in range(axon_length):
-                        if inside_encap[idx_axon + idx]:
-                            axon.status = -1  # set status -1 for inside encap
-                            break
-                        if inside_csf[idx_axon + idx]:
-                            axon.status = -2  # set status -2 for inside csf
-                            break
+                    rows = slice(idx_axon, idx_axon + axon_length)
+                    # checks the whole axon, so point order does not matter
+                    if check_encap and np.any(inside_encap[rows]):
+                        axon.status = -1
+                    elif np.any(inside_csf[rows]):
+                        axon.status = -2
                     idx_axon += axon_length
         _logger.info("Marked axons inside CSF and encapsulation layer")
         return

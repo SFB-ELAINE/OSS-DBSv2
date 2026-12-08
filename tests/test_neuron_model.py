@@ -358,7 +358,7 @@ class TestCheckPathwayActivation:
             f.create_dataset("TimeSteps[s]", data=np.linspace(0, 0.001, n_time_steps))
 
             pathway_grp = f.create_group("test_pathway")
-            # Status: 0 = available, -1 = electrode intersection, -2 = CSF
+            # Status: 0 = available, -1 = encapsulation layer, -2 = CSF
             pathway_grp.create_dataset("Status", data=np.array([0, -1, -2]))
 
             for i in range(n_neurons):

@@ -183,6 +183,7 @@ def store_axon_statuses(
         percentage of the original(!) number of neurons that are activated
     percent_damaged: float
         percent of the original(!) number of neurons that are 'damaged'
+        (status -1 encapsulation layer or -3 outside the domain)
     percent_csf: float
         percentage of the original(!) number of neurons that intersect with CSF
     output_path: str

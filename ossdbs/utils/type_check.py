@@ -86,7 +86,12 @@ class TypeChecker:
             "CutoffFrequency": float,
         },
         "PointModel": {
-            "Pathway": {"Active": bool, "FileName": str, "ExportField": bool},
+            "Pathway": {
+                "Active": bool,
+                "FileName": str,
+                "ExportField": bool,
+                "SimulateAxonsInEncapsulationLayer": bool,
+            },
             "Lattice": {
                 "Center": {
                     "x[mm]": (int, float),

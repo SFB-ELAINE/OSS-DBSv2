@@ -29,7 +29,7 @@ current_index = 0
 axon_names = list(time_file_compare[pathway].keys())
 for i in range(n_axons):
     axon_name = axon_names[i + 1]
-    is_damaged = np.any(np.isclose(time_file_best[pathway]["Status"], -1))
+    is_damaged = np.any(np.isin(time_file_best[pathway]["Status"], (-1, -3)))
     n_neurons = np.count_nonzero(np.isclose(activation_compare["idx"], i))
     if is_damaged:
         continue
