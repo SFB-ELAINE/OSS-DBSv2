@@ -649,11 +649,14 @@ class AxonModels:
         # 'Multi-tract' connectomes contain multiple pathways
         # (projections) in separate .mat files
         if "Multi-Tract" in self.connectome_name:
-            # this file is pre-filtered connectome assembled in one file in Lead-DBS
+            # this file is pre-filtered connectome assembled in one file in Lead-DBS,
+            # stored in a folder named as the connectome without the prefix
+            # (see ea_prepare_fibers.m)
+            connectome_folder = self.connectome_name.replace("Multi-Tract: ", "")
             self.pathway_mat_file = [
                 os.path.join(
                     self.stim_dir,
-                    self.connectome_name.rsplit(" ", 1)[1],
+                    connectome_folder,
                     f"data{hemis_idx + 1}.mat",
                 )
             ]
