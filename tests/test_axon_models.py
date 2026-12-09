@@ -17,6 +17,8 @@ from ossdbs.axon_processing.axon_models import (
     AxonMorphologyMRG2002,
 )
 
+from .leaddbs_files import write_oss_dbs_parameters
+
 
 class TestAxonMorphologyMRG2002:
     """Tests for AxonMorphologyMRG2002 class."""
@@ -478,3 +480,15 @@ class TestSelectAxonMorphologyModel:
         morph = model._select_axon_morphology_model()
 
         assert isinstance(morph, AxonMorphologyMcNeal1976)
+
+
+class TestImportLeadDBSConnectome:
+    """Tests for the connectome read from oss-dbs_parameters.mat."""
+
+    def test_multitract_connectome_name_with_spaces(self, tmp_path):
+        name = "DBS Tractography Atlas v2.1 (Rajamani 2024)"
+        write_oss_dbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", f"Multi-Tract: {name}", ["a", "b"]
+        )
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        assert model.pathway_mat_file == [str(tmp_path / name / "data1.mat")]
