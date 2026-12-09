@@ -529,3 +529,19 @@ class TestImportLeadDBS:
         model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
         assert model.pathway_mat_file == [str(tmp_path / name / "data1.mat")]
         assert model.projection_names == ["a", "b"]
+
+    @pytest.mark.parametrize("n_protocols", [1, 2])
+    def test_stimsets_protocols(self, tmp_path, n_protocols):
+        contacts = _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "Multi-Tract: A", ["a"], True
+        )
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        rows = ["nan,-1.0,0.0", "0.0,0.0,2.0"][:n_protocols]
+        (tmp_path / "OSS_sim_files_rh" / "Current_protocols_0.csv").write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        active = [1] if n_protocols == 1 else [1, 2]
+        assert len(model.centering_coordinates) == len(active)
+        for coords, i in zip(model.centering_coordinates, active, strict=True):
+            assert list(coords) == list(contacts[i])
