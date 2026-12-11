@@ -1,0 +1,10 @@
+{
+    "pathway_mat_file": ["fibers.mat"],
+    "projection_names": ["lateral", "anterior"],
+    "axon_diams_all": [3.0, 3.0],
+    "axon_lengths_all": [10.0, 10.0],
+    "centering_coordinates": [[13.625, -9.41, -9.396]],
+    "axon_model": "McNeal1976",
+    "combined_h5_file": "Allocated_axons.h5",
+    "connectome_name": "Synthetic example"
+}

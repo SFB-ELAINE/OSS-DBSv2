@@ -8,12 +8,30 @@ workflow beyond field simulation toward estimates of neural pathway activation.
 Workflow overview
 -----------------
 
-A typical pathway-based workflow consists of:
+Pathway activation modelling (PAM) runs in three stages, each a command of its
+own:
 
-1. generating or importing pathway trajectories
-2. evaluating the extracellular solution along those pathways
-3. mapping the sampled signal to a neuron model
-4. computing activation-related outputs
+1. **Axon allocation**: ``prepareaxonmodel`` places axons on fibers and writes
+   them to ``Allocated_axons.h5``, described by
+   ``Allocated_axons_parameters.json`` (see :ref:`allocation-settings`).
+2. **Field computation**: ``ossdbs`` computes the electric potential along the
+   axons (``PointModel.Pathway`` in the input settings) and writes it to
+   ``oss_time_result_PAM.h5`` in the results folder.
+3. **Pathway activation**: ``run_pathway_activation`` simulates the axons in
+   this potential with NEURON and writes, per pathway, the percentages of
+   activated and damaged axons (``Pathway_status_<pathway>.json``) and the
+   state of each axon (``Axon_state_<pathway>.mat``/``.csv``).
+
+When PAM is run from Lead-DBS, Lead-DBS calls all three. The folder
+``examples/PAM`` runs them by hand: its ``axonAlloc_Example`` allocates axons on
+synthetic fibers, the other files compute the field and the activation for
+three pathways.
+
+.. code-block:: bash
+
+   prepareaxonmodel <stimulation folder> --hemi_side 0 --description_file allocation.json
+   ossdbs oss_dbs_parameters.json
+   run_pathway_activation oss_dbs_parameters.json
 
 This part of the software is more specialized than the basic volume conductor
 workflow, but it becomes essential when the scientific question focuses on
@@ -47,7 +65,9 @@ Fibers shorter than the axon are skipped.
 
 Fiber files use the Lead-DBS format. They are MAT-files, either MATLAB v7.3
 (HDF5-based) or older MAT-files (v5/v7), as written by MATLAB or by
-:func:`scipy.io.savemat`.
+:func:`scipy.io.savemat`. Other tractography formats, such as TrackVis
+(``.trk``) or MRtrix (``.tck``), are not read; convert them to this format
+first, for example with Lead-DBS.
 
 When pathway activation is run from Lead-DBS, these files are created
 automatically. Lead-DBS filters the connectome, keeping the fibers close to
@@ -181,6 +201,8 @@ same checks:
 
    for bundle in read_leaddbs_fibers("my_tract.mat"):
        print(bundle.name, bundle.n_streamlines, bundle.orig_count)
+
+.. _allocation-settings:
 
 Allocation settings
 -------------------

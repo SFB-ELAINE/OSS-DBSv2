@@ -1,4 +1,5 @@
 {
+    "pathway_names": ["BA6", "BA8", "DRTT_v1"],
     "n_Ranvier": [23, 23, 23],
     "axon_diams": [3.0, 3.0, 3.0],
     "Axon_Model_Type": "McNeal1976",

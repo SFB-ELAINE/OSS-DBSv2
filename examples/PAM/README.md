@@ -1,50 +1,83 @@
 # PAM Examples
 
-This folder contains a self-contained example of pathway activation modelling that can be run directly from `examples/PAM/`.
+Pathway activation modelling (PAM) runs in three stages:
 
-The folder now includes the required input data:
+1. **Axon allocation** (`prepareaxonmodel`): axons are placed on fibers and
+   written to `Allocated_axons.h5`, together with their description,
+   `Allocated_axons_parameters.json`.
+2. **Field computation** (`ossdbs`): the electric potential is computed along
+   the axons.
+3. **Pathway activation** (`run_pathway_activation`): NEURON simulates the
+   axons in this potential.
 
-- `Allocated_axons.h5`
-- `Allocated_axons_parameters.json`
-- `segmask.nii.gz`
-- `oss_dbs_parameters.json`
+The input formats are described in the documentation page *Axon models*
+(`docs/axon_models.rst`).
 
-These files were copied from the convergence-study PAM example. 
+## Contents
 
+- `axonAlloc_Example/`: stage 1 with synthetic fibers and a custom JSON
+  settings file
+- `oss_dbs_parameters.json`, `Allocated_axons.h5`,
+  `Allocated_axons_parameters.json`: stages 2 and 3 for three pathways
+  (McNeal1976 axons). The axons and the MRI
+  (`../ConvergenceStudy/PAM/segmask.nii.gz`) are those of the convergence
+  study.
+- `NEURON_Test/`, `NEURON_McNeal_Test/`: stage 3 as Python scripts
+- `NEURON_MRG_Test/`: stage 3 with the MRG2002 model. It needs axons
+  allocated for MRG2002; with the bundled McNeal1976 axons it stops with a
+  message saying so.
 
 ## Prerequisites
 
-- a working OSS-DBS Python environment
-- NEURON available in the active environment
+- OSS-DBS installed, e.g. with `uv sync` in the repository root. The commands
+  below use `uv run`, which also puts NEURON's compiler on the `PATH`.
+- NEURON, for stage 3. For Windows, see `docs/windows_neuron_setup.rst`.
 
-For Windows-specific NEURON setup, see:
-
-- `docs/windows_neuron_setup.rst`
-
-## Step 1: Run OSS-DBS on the pathway example
-
-From the repository root:
+## Stage 1: Axon allocation
 
 ```
-cd examples\PAM
-python -m ossdbs.main .\oss_dbs_parameters.json
+cd examples/PAM/axonAlloc_Example
+uv run python make_fibers.py
+uv run prepareaxonmodel . --hemi_side 0 --description_file allocation.json
 ```
 
-This creates the pathway-sampled time-domain solution in:
+`make_fibers.py` writes two pathways of straight fibers next to the
+electrode of `../oss_dbs_parameters.json` to `fibers.mat` (Lead-DBS format).
+`allocation.json` describes the allocation: the pathways, the axon model,
+diameter and length, and the point to center the axons on (the second
+contact). The axons are written to `Allocated_axons.h5`.
 
-- `examples/PAM/Results_rh/oss_time_result_PAM.h5`
+When PAM is run from Lead-DBS, Lead-DBS prepares the fibers and the settings
+file (`oss-dbs_parameters.mat`) and calls this step itself.
 
-## Step 2: Run the bundled PAM test
+## Stage 2: Field computation
 
-Use the generic test:
+From `examples/PAM`:
 
 ```
-python .\NEURON_Test\test.py
+uv run ossdbs oss_dbs_parameters.json
 ```
 
-Or use the model-specific McNeal test:
+This computes the potential along the axons of `Allocated_axons.h5`
+(`PointModel.Pathway.FileName`) and writes it to
+`Results_rh/oss_time_result_PAM.h5`. Axons (partially) outside the
+computational domain are not simulated; their number is logged per pathway.
+
+## Stage 3: Pathway activation
+
+From `examples/PAM`:
 
 ```
-python .\NEURON_McNeal_Test\test.py
+uv run run_pathway_activation oss_dbs_parameters.json
 ```
 
+This reads `Allocated_axons_parameters.json` (`PathwayFile`) and writes, per
+pathway, `Pathway_status_<pathway>.json` (percentages of activated, damaged
+and CSF-affected axons) and `Axon_state_<pathway>.mat/.csv` to `Results_rh`.
+
+The scripts `NEURON_Test/test.py` and `NEURON_McNeal_Test/test.py` do the
+same from Python and write their results to `pam_results` in their folder:
+
+```
+uv run python NEURON_McNeal_Test/test.py
+```

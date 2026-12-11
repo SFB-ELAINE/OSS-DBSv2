@@ -187,7 +187,8 @@ class AxonAllocationConfig:
         ):
             raise AxonInputError(
                 "Centering coordinates must be a non-empty list of finite "
-                f"[x, y, z] points, got {self.centering_coordinates!r}."
+                f"[x, y, z] points, got {self.centering_coordinates!r}. "
+                "From Lead-DBS settings, these are the active contacts."
             )
         self.centering_coordinates = coordinates
 
@@ -435,9 +436,13 @@ def read_leaddbs_config(
     else:
         amplitudes = np.asarray(field("Phi_vector"), dtype=float)[[hemis_idx]]
     contacts = np.asarray(field("contactLocation")[hemis_idx], dtype=float)
-    active_contacts = _active_contacts(
-        amplitudes, contacts, f"{path}: hemisphere {hemis_idx}"
-    )
+    if amplitudes.shape[1] != contacts.shape[0]:
+        raise AxonInputError(
+            f"{path}: got stimulation amplitudes for {amplitudes.shape[1]} "
+            f"contacts, but {contacts.shape[0]} contact locations."
+        )
+    # axons are centered on the contacts used in any protocol
+    active = np.any(~np.isnan(amplitudes) & ~np.isclose(amplitudes, 0.0), axis=0)
 
     try:
         return AxonAllocationConfig(
@@ -451,33 +456,12 @@ def read_leaddbs_config(
                 )
             ],
             axon_model=settings.get("neuronModel", "McNeal1976"),
-            centering_coordinates=active_contacts,
+            centering_coordinates=contacts[active],
             output_file=os.path.join(stim_dir, sim_folder, "Allocated_axons.h5"),
             connectome_name=connectome_name,
         )
     except AxonInputError as err:
         raise AxonInputError(f"{path}: {err}") from err
-
-
-def _active_contacts(
-    amplitudes: np.ndarray, contacts: np.ndarray, source: str
-) -> np.ndarray:
-    """Contacts with an amplitude that is neither zero nor NaN in any protocol.
-
-    ``amplitudes`` holds one row per protocol and one column per contact,
-    ``contacts`` one row of coordinates per contact.
-    """
-    if amplitudes.shape[1] != contacts.shape[0]:
-        raise AxonInputError(
-            f"{source}: got stimulation amplitudes for {amplitudes.shape[1]} "
-            f"contacts, but {contacts.shape[0]} contact locations."
-        )
-    active = np.any(~np.isnan(amplitudes) & ~np.isclose(amplitudes, 0.0), axis=0)
-    if not np.any(active):
-        raise AxonInputError(
-            f"{source}: no active contact, so there is no point to center the axons on."
-        )
-    return contacts[active]
 
 
 def _read_stim_protocols(protocol_file: str) -> np.ndarray:

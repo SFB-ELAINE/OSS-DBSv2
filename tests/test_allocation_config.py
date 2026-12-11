@@ -379,7 +379,7 @@ class TestReadLeadDBSConfig:
             "Conn",
             phi_vector=[[np.nan, 0.0, np.nan], [np.nan, np.nan, -2.0]],
         )
-        with pytest.raises(AxonInputError, match="hemisphere 0: no active contact"):
+        with pytest.raises(AxonInputError, match="these are the active contacts"):
             read_leaddbs_config(tmp_path / "params.mat", str(tmp_path), 0)
 
     def test_amplitudes_and_contacts_mismatch(self, tmp_path):

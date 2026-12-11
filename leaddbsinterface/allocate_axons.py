@@ -33,8 +33,8 @@ def main():
         "--description_file",
         type=str,
         required=True,
-        help="the file with Lead-DBS parameter information "
-        "(usually oss-dbs_parameters.mat)",
+        help="the allocation settings: oss-dbs_parameters.mat written by "
+        "Lead-DBS, or a custom .json file",
     )
 
     parser.add_argument(
