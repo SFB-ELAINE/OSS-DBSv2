@@ -1,9 +1,8 @@
 """Tests for ossdbs.axon_processing.fibers.
 
 MAT-files are created in the tests. MATLAB v7.3 files are written with h5py
-using the same layout as MATLAB (reversed dimensions, char arrays as uint16,
-empty arrays marked by the ``MATLAB_empty`` attribute, structs as groups).
-Older MAT-files are written with scipy.
+using the same layout as MATLAB (see :mod:`tests.matlab_files`), older
+MAT-files with scipy.
 """
 
 import h5py
@@ -19,36 +18,10 @@ from ossdbs.axon_processing.fibers import (
     read_leaddbs_fibers,
 )
 from ossdbs.axon_processing.utilities import convert_fibers_to_streamlines
+from tests.matlab_files import write_v73 as _write_v73
 
 # --------------------------------------------------------------------------
 # helpers
-
-
-def _write_v73(path, variables):
-    """Write variables like MATLAB's save(..., '-v7.3')."""
-    with h5py.File(path, "w", userblock_size=512) as file:
-        for name, value in variables.items():
-            _write_v73_node(file, name, value)
-
-
-def _write_v73_node(parent, name, value):
-    if isinstance(value, dict):
-        group = parent.create_group(name)
-        group.attrs["MATLAB_class"] = np.bytes_("struct")
-        for key, item in value.items():
-            _write_v73_node(group, key, item)
-    elif isinstance(value, str):
-        codes = np.array([[ord(c)] for c in value], dtype=np.uint16)
-        dataset = parent.create_dataset(name, data=codes)
-        dataset.attrs["MATLAB_class"] = np.bytes_("char")
-    else:
-        array = np.asarray(value, dtype=float)
-        if array.size == 0:
-            dataset = parent.create_dataset(name, data=np.zeros(2, dtype=np.uint64))
-            dataset.attrs["MATLAB_empty"] = np.uint8(1)
-        else:
-            dataset = parent.create_dataset(name, data=np.atleast_2d(array).T)
-        dataset.attrs["MATLAB_class"] = np.bytes_("double")
 
 
 def _write_v5(path, variables):

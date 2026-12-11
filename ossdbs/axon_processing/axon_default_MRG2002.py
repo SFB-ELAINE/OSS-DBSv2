@@ -4,6 +4,10 @@
 
 import numpy as np
 
+#: Fiber diameters in micrometers for which MRG2002 parameters are available
+#: (see :func:`get_axon_parameters_template`).
+MRG2002_FIBER_DIAMETERS = (2.0, 3.0, 5.7, 7.3, 8.7, 10.0, 11.5, 12.8, 14.0, 15.0, 16.0)
+
 
 # Disable Ruff warning regarding complexity
 # ruff: noqa: C901

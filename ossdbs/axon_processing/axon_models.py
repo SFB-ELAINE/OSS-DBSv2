@@ -4,15 +4,15 @@
 
 import json
 import logging
-import math
 import os
 from abc import ABC, abstractmethod
 
 import h5py
 import numpy as np
 
+from .allocation_config import read_allocation_config
 from .axon_default_MRG2002 import get_axon_parameters_template
-from .fibers import AxonInputError, FiberBundle, read_leaddbs_fibers
+from .fibers import FiberBundle, read_leaddbs_fibers
 from .utilities import (
     normalized,
     place_axons_on_streamlines,
@@ -20,28 +20,6 @@ from .utilities import (
 )
 
 _logger = logging.getLogger(__name__)
-
-# prefix Lead-DBS puts in front of the names of Multi-Tract connectomes
-_MULTI_TRACT_PREFIX = "Multi-Tract: "
-
-
-def _decode_matlab_string(array) -> str:
-    """Decode MATLAB character array to Python string.
-
-    MATLAB stores strings as arrays of ASCII codes. This function
-    converts such arrays to Python strings.
-
-    Parameters
-    ----------
-    array : numpy.ndarray
-        Array from HDF5 file containing ASCII character codes
-
-    Returns
-    -------
-    str
-        Decoded Python string
-    """
-    return "".join(chr(int(c[0])) for c in array)
 
 
 class AxonMorphology(ABC):
@@ -489,47 +467,28 @@ class AxonModels:
     """Model to represent axons for simulation in OSS-DBS."""
 
     def __init__(self, stim_dir: str, hemis_idx: int, description_file: str):
-        """Model to represent axons for simulation in OSS-DBS
+        """Model to represent axons for simulation in OSS-DBS.
+
         Fiber trajectories are used to allocate axon models.
 
         Parameters
         ----------
         stim_dir: str
-            full path to the folder where allocated axons are stored
+            Stimulation folder. Lead-DBS settings refer to files in it.
         hemis_idx: int
             hemisphere ID (0 - right, 1 - left)
         description_file: str
-            full path to oss-dbs_parameters.mat or a .json file
-            that contains the following parameters:
-                pathway_mat_file: list
-                    full paths to fiber files in the Lead-DBS format,
-                    either one file for all pathways or one file per
-                    pathway (see
-                    :func:`~ossdbs.axon_processing.fibers.read_leaddbs_fibers`)
-                axon_diams_all: list
-                    diameters in micrometers for all
-                    provided fibers, one per pathway
-                axon_lengths_all: list
-                    axon lengths in mm, one per pathway
-                centering_coordinates: list[list]
-                    3-D coordinates used to center axons on fibers
-                    (e.g. active contacts)
-                axon_model: str
-                    NEURON model
-                combined_h5_file: str
-                    full path to the file where axons are stored
-                projection_names: list of str, optional
-                    pathway names, one per pathway. For a file with one
-                    struct per pathway, the names of the structs to read.
-                    Defaults to the file names without extension.
-                connectome_name: str, optional
-                    Connectome name
+            ``oss-dbs_parameters.mat`` written by Lead-DBS or a ``.json``
+            file in the custom format, see
+            :func:`~ossdbs.axon_processing.allocation_config.read_allocation_config`.
+            The settings are validated when the object is created.
 
-        Notes
-        -----
-        oss-dbs_parameters.mat is created via Lead-DBS.
-        For .json parameters, see _import_custom_neurons()
-
+        Raises
+        ------
+        ValueError
+            If ``stim_dir`` does not exist or ``hemis_idx`` is invalid.
+        AxonInputError
+            If the settings are invalid.
         """
         # To find files
         self.stim_dir = stim_dir
@@ -544,38 +503,8 @@ class AxonModels:
         else:
             self.oss_sim_folder = "OSS_sim_files_lh"
 
-        # defaults, they will be overwritten
-        # TODO wrap them in @property ?
-        self.pathway_mat_file = None
-        self.axon_diams_all = None
-        self.axon_lengths_all = None
-        self.centering_coordinates = None
-        self.projection_names = None
-        self.connectome_name = "MyTracts"
-
-        self._read_input(description_file, hemis_idx)
-
-    def _read_input(self, description_file: str, hemis_idx: int):
-        """Reads input from input file.
-
-        Notes
-        -----
-        If a .mat file is provided, it is assumed that
-        the information comes from Lead-DBS.
-        Otherwise, a custom neuron parser is used.
-        """
-        _, file_ending = os.path.splitext(description_file)
-        if file_ending == ".mat":
-            _logger.info("Read Lead-DBS file.")
-            self._import_leaddbs_neurons(description_file, hemis_idx)
-        elif file_ending == ".json":
-            _logger.info("Read custom neuron json file.")
-            self._import_custom_neurons(description_file)
-        else:
-            raise NotImplementedError(
-                f"Unsupported input format {file_ending}, "
-                "provide either a json or a mat-file."
-            )
+        #: Validated allocation settings
+        self.config = read_allocation_config(description_file, stim_dir, hemis_idx)
 
     @property
     def stim_dir(self):
@@ -589,198 +518,49 @@ class AxonModels:
         self._stim_dir = value
 
     @property
-    def axon_model(self):
+    def axon_model(self) -> str:
         """Name of the axon model."""
-        return self._axon_model
-
-    @axon_model.setter
-    def axon_model(self, value):
-        valid_models = ["MRG2002", "MRG2002_DS", "McNeal1976"]
-        if value not in valid_models:
-            raise ValueError(
-                f"The NEURON model is not valid, use one of {valid_models}."
-            )
-        self._axon_model = value
+        return self.config.axon_model
 
     @property
-    def combined_h5_file(self):
-        """Name of final HDF5 file."""
-        return self._combined_h5_file
+    def combined_h5_file(self) -> str:
+        """HDF5 file the allocated axons are written to."""
+        return self.config.output_file
 
-    @combined_h5_file.setter
-    def combined_h5_file(self, value):
-        """Name of final HDF5 file."""
-        # must have h5 ending
-        _, file_ending = os.path.splitext(value)
-        if file_ending != ".h5":
-            self._combined_h5_file = value + ".h5"
-        else:
-            self._combined_h5_file = value
+    @property
+    def output_directory(self) -> str:
+        """Folder of the HDF5 file, where the parameter file is written."""
+        return self.config.output_directory
 
-    def _import_leaddbs_neurons(self, description_file, hemis_idx):
-        """Import Lead-DBS description for axon models from oss-dbs_parameters.mat.
+    @property
+    def pathway_mat_file(self) -> list[str]:
+        """Fiber files, one for all pathways or one per pathway."""
+        return self.config.fiber_files
 
-        Parameters
-        ----------
-        hemis_idx: int
-            hemisphere ID (0 - right, 1 - left)
-        description_file: str
-            File prepared by Lead-DBS
+    @property
+    def projection_names(self) -> list[str]:
+        """Names of the pathways."""
+        return [pathway.name for pathway in self.config.pathways]
 
-        """
-        # load .mat of different versions (WON'T WORK THIS WAY ATM!)
-        try:
-            file_inp = h5py.File(description_file, mode="r")
-        except ValueError as err:
-            raise ValueError(
-                "Please, save oss-dbs_parameters using "
-                "'save(oss-dbs_parameters_path, 'settings', '-v7.3')'"
-            ) from err
+    @property
+    def axon_diams_all(self) -> list[float]:
+        """Axon diameter in micrometers per pathway."""
+        return [pathway.axon_diameter for pathway in self.config.pathways]
 
-        # try to read from .mat
-        if "neuronModel" in file_inp["settings"]:
-            self.axon_model = _decode_matlab_string(
-                file_inp["settings"]["neuronModel"][:]
-            )
-            _logger.debug(f"Use {self.axon_model}")
-        else:
-            _logger.debug("Use McNeal1976 model by default")
-            self.axon_model = "McNeal1976"
+    @property
+    def axon_lengths_all(self) -> list[float]:
+        """Axon length in mm per pathway."""
+        return [pathway.axon_length for pathway in self.config.pathways]
 
-        # connectome name within Lead-DBS (e.g. 'Multi-Tract: PetersenLUIC')
-        self.connectome_name = _decode_matlab_string(
-            file_inp["settings"]["connectome"][:]
-        )
+    @property
+    def centering_coordinates(self) -> np.ndarray:
+        """Points (n x 3) in mm the axons are centered on."""
+        return self.config.centering_coordinates
 
-        # 'Multi-tract' connectomes contain multiple pathways
-        # (projections) in separate .mat files
-        if self.connectome_name.startswith(_MULTI_TRACT_PREFIX):
-            # Lead-DBS assembles the pre-filtered pathways in one file per
-            # hemisphere, in a folder named as the connectome without the
-            # prefix. The name may contain spaces (see ea_prepare_fibers.m).
-            connectome_folder = self.connectome_name.removeprefix(_MULTI_TRACT_PREFIX)
-            self.pathway_mat_file = [
-                os.path.join(
-                    self.stim_dir,
-                    connectome_folder,
-                    f"data{hemis_idx + 1}.mat",
-                )
-            ]
-
-            self.projection_names = []
-            for i in range(len(file_inp["settings"]["connectomeTractNames"][0])):
-                ext_string = file_inp[
-                    file_inp["settings"]["connectomeTractNames"][0][i]
-                ]
-                projection_name = _decode_matlab_string(ext_string)
-                self.projection_names.append(projection_name)
-        else:
-            self.projection_names = ["default"]
-            # this file is pre-filtered connectome in Lead-DBS
-            self.pathway_mat_file = [
-                os.path.join(
-                    self.stim_dir, self.connectome_name, f"data{hemis_idx + 1}.mat"
-                )
-            ]
-
-        # check which contacts are active to seed axons close to them
-        # for StimSets check across all of them
-        stimSets = bool(
-            file_inp["settings"]["stimSetMode"][0][0]
-        )  # if StimSets are used, create a dummy ampl_vector
-        if stimSets:
-            _logger.info("Use stimSets")
-            # atleast_1d: for a single protocol, genfromtxt returns a 0-d array
-            stim_protocols = np.atleast_1d(
-                np.genfromtxt(
-                    os.path.join(
-                        self.stim_dir,
-                        self.oss_sim_folder,
-                        f"Current_protocols_{hemis_idx}.csv",
-                    ),
-                    dtype=float,
-                    delimiter=",",
-                    names=True,
-                )
-            )
-
-            total_contacts = len(list(stim_protocols[0]))
-            total_protocols = stim_protocols.shape[0]
-
-            protocols_array = np.zeros((total_protocols, total_contacts), float)
-            ampl_vector = list(stim_protocols[0])  # just initialize
-
-            for j in range(total_protocols):
-                protocols_array[j, :] = list(stim_protocols[j])
-                for i in range(total_contacts):
-                    if not math.isnan(protocols_array[j, i]) and not np.isclose(
-                        protocols_array[j, i], 0.0
-                    ):
-                        ampl_vector[i] = 1.0
-        else:
-            ampl_vector = list(file_inp["settings"]["Phi_vector"][:, hemis_idx])
-
-        self.centering_coordinates = []
-        for i in range(len(ampl_vector)):
-            if not (math.isnan(ampl_vector[i])) and (
-                not np.isclose(ampl_vector[i], 0.0)
-            ):
-                a_ref = file_inp["settings"]["contactLocation"][hemis_idx][0]
-                b = file_inp[a_ref]
-                self.centering_coordinates.append(b[:, i])
-
-        # hardcoded name for axons pre-filtered by Lead-DBS
-        self.combined_h5_file = os.path.join(
-            self.stim_dir, self.oss_sim_folder, "Allocated_axons.h5"
-        )
-        self.output_directory = os.path.dirname(self.combined_h5_file)
-
-        # morphology set in Lead-DBS
-        self.axon_lengths_all = list(file_inp["settings"]["axonLength"][:][0][:])
-        self.axon_diams_all = list(file_inp["settings"]["fiberDiameter"][:][0][:])
-
-    def _import_custom_neurons(self, description_file):
-        """Import custom description for axon models from a .json dictionary.
-
-        Example json input
-        custom_dict = {
-             'pathway_mat_file': ['SMA_hdp_left.mat',
-                                  'SMA_hdp_right.mat',
-                                  'gpe2stn_sm_left.mat'],
-
-             # axon diameter and length is the same for all axons within the pathway
-             'axon_diams_all': [5.7,5.7,3.0],
-             'axon_lengths_all':[20.0,20.0,10.0],
-
-             # in this case, we just have some STN coordinates for left and right in MNI
-             'centering_coordinates': [[7.5838, -18.3984, 1.8932],
-                                       [-7.5838, -18.3984, 1.8932]],
-             'axon_model': 'McNeal1976',
-             'combined_h5_file': 'dataset/all_tracts'
-         }
-
-        """
-        with open(description_file) as fp:
-            custom_dict = json.load(fp)
-
-        self.pathway_mat_file = custom_dict["pathway_mat_file"]
-        self.axon_diams_all = custom_dict["axon_diams_all"]
-        self.axon_lengths_all = custom_dict["axon_lengths_all"]
-        self.centering_coordinates = custom_dict["centering_coordinates"]
-        self.axon_model = custom_dict["axon_model"]
-        self.combined_h5_file = custom_dict["combined_h5_file"]
-        self.output_directory = os.path.dirname(self.combined_h5_file)
-
-        if "projection_names" in custom_dict:
-            self.projection_names = custom_dict["projection_names"]
-        else:
-            self.projection_names = [
-                pathway_file.rsplit(os.sep, 1)[1][0:-4]
-                for pathway_file in self.pathway_mat_file
-            ]
-
-        if "connectome_name" in custom_dict:
-            self.connectome_name = custom_dict["connectome_name"]
+    @property
+    def connectome_name(self) -> str:
+        """Name of the connectome."""
+        return self.config.connectome_name
 
     def _select_axon_morphology_model(self):
         if "MRG2002" in self.axon_model:
@@ -803,30 +583,11 @@ class AxonModels:
         Raises
         ------
         AxonInputError
-            If the number of files, pathway names, axon diameters and axon
-            lengths do not match, or if a fiber file is invalid.
+            If a fiber file is invalid.
         """
-        n_pathways = len(self.projection_names)
-        if len(self.axon_diams_all) != n_pathways or (
-            len(self.axon_lengths_all) != n_pathways
-        ):
-            raise AxonInputError(
-                f"Got {n_pathways} pathway(s) {self.projection_names}, "
-                f"{len(self.axon_diams_all)} axon diameter(s) and "
-                f"{len(self.axon_lengths_all)} axon length(s). "
-                "One diameter and one length per pathway are required."
-            )
-
         if len(self.pathway_mat_file) == 1:
             return read_leaddbs_fibers(
                 self.pathway_mat_file[0], names=self.projection_names
-            )
-
-        if len(self.pathway_mat_file) != n_pathways:
-            raise AxonInputError(
-                f"Got {len(self.pathway_mat_file)} fiber files for "
-                f"{n_pathways} pathway(s) {self.projection_names}. "
-                "Provide either one file for all pathways or one file per pathway."
             )
         return [
             read_leaddbs_fibers(pathway_file, names=[name])[0]
@@ -924,9 +685,10 @@ class AxonModels:
             "connectome_name": self.connectome_name,
         }
 
-        with open(
-            self.output_directory + "/Allocated_axons_parameters.json", "w"
-        ) as save_as_dict:
+        parameter_file = os.path.join(
+            self.output_directory, "Allocated_axons_parameters.json"
+        )
+        with open(parameter_file, "w") as save_as_dict:
             json.dump(axon_dict, save_as_dict)
 
     def _deploy_axons_fibers(

@@ -182,6 +182,174 @@ same checks:
    for bundle in read_leaddbs_fibers("my_tract.mat"):
        print(bundle.name, bundle.n_streamlines, bundle.orig_count)
 
+Allocation settings
+-------------------
+
+The allocation is described by a settings file: which fiber files to read,
+the axon model, the axon diameter and length per pathway, where to center
+the axons and where to store them. Two formats are supported, chosen by the
+file extension:
+
+- ``oss-dbs_parameters.mat``, written by Lead-DBS (``.mat``)
+- a custom JSON file for use without Lead-DBS (``.json``)
+
+Axons are allocated on the command line with
+
+.. code-block:: bash
+
+   prepareaxonmodel <stimulation folder> --hemi_side 0 --description_file <settings file>
+
+or in Python with
+
+.. code-block:: python
+
+   from ossdbs.axon_processing import AxonModels
+
+   axon_models = AxonModels("stimulation_folder", 0, "settings.json")
+   axon_models.convert_fibers_to_axons()
+
+The stimulation folder and the hemisphere (``0``: right, ``1``: left) are
+only used for Lead-DBS settings, but have to be given in both cases and the
+folder has to exist.
+
+The settings are validated when they are read, before any fiber file is
+opened. Invalid settings raise an
+:class:`~ossdbs.axon_processing.fibers.AxonInputError` that names the
+settings file and the key or field. To check a file beforehand, read it with
+:func:`~ossdbs.axon_processing.allocation_config.read_allocation_config`.
+
+Custom JSON format
+^^^^^^^^^^^^^^^^^^
+
+The file contains one JSON object with the following keys:
+
+``pathway_mat_file`` (required)
+   List of fiber files in the Lead-DBS format (see `Fiber input files`_).
+   Either one file that holds all pathways, or one file per pathway in the
+   order of the pathways.
+
+``axon_diams_all`` (required)
+   List of numbers: the fiber diameter in micrometers, one per pathway. It is
+   the same for all axons of a pathway. For ``MRG2002`` and ``MRG2002_DS``,
+   parameters exist only for 2.0, 3.0, 5.7, 7.3, 8.7, 10.0, 11.5, 12.8, 14.0,
+   15.0 and 16.0 micrometers. ``McNeal1976`` accepts any positive diameter.
+
+``axon_lengths_all`` (required)
+   List of numbers: the axon length in mm, one per pathway.
+
+``centering_coordinates`` (required)
+   List of ``[x, y, z]`` points in mm, at least one, in the same coordinate
+   system as the fibers. Each axon is centered on the point of its fiber that
+   is closest to any of these points, typically the active contacts.
+
+``axon_model`` (required)
+   ``"MRG2002"``, ``"MRG2002_DS"`` (downsampled MRG2002) or
+   ``"McNeal1976"``.
+
+``combined_h5_file`` (required)
+   HDF5 file the allocated axons are written to. ``.h5`` is appended if
+   missing.
+
+``projection_names`` (optional)
+   List of pathway names, one per pathway. For a fiber file with several
+   pathways, the names of the structs to read, in the order of the other
+   lists. Required if a single fiber file holds several pathways. Defaults
+   to the names of the fiber files without extension.
+
+``connectome_name`` (optional)
+   Name of the connectome, stored in the parameter file. Defaults to
+   ``"MyTracts"``.
+
+The following rules apply:
+
+- There is one pathway per entry of ``projection_names`` (or per fiber
+  file if it is not given). ``axon_diams_all`` and ``axon_lengths_all`` need
+  exactly one entry per pathway.
+- Pathway names must be unique and must not contain ``/``.
+- Relative paths are relative to the working directory, not to the
+  settings file.
+- Unknown keys are ignored with a warning, so that misspelled keys are
+  noticed.
+
+Example with two pathways stored in one fiber file:
+
+.. code-block:: json
+
+   {
+       "pathway_mat_file": ["fibers/motor_tracts.mat"],
+       "projection_names": ["DRTT", "BA6"],
+       "axon_diams_all": [5.7, 3.0],
+       "axon_lengths_all": [15.0, 10.0],
+       "centering_coordinates": [[12.3, -13.1, -7.9]],
+       "axon_model": "MRG2002",
+       "combined_h5_file": "results/Allocated_axons.h5",
+       "connectome_name": "Motor tracts"
+   }
+
+Lead-DBS settings
+^^^^^^^^^^^^^^^^^
+
+Lead-DBS writes ``oss-dbs_parameters.mat`` (MATLAB v7.3) into the
+stimulation folder. Other MAT-file versions are rejected. The following
+fields of the struct ``settings`` are read:
+
+``neuronModel``
+   Axon model, as in ``axon_model`` above. Defaults to ``McNeal1976`` if
+   the field is missing.
+
+``connectome``
+   Name of the connectome. Names of Multi-Tract connectomes start with
+   ``'Multi-Tract: '``.
+
+``connectomeTractNames``
+   Cell array with the pathway names. Only read for Multi-Tract connectomes;
+   a single connectome has one pathway named ``default``.
+
+``axonLength``, ``fiberDiameter``
+   One value per pathway, as ``axon_lengths_all`` and ``axon_diams_all``
+   above.
+
+``contactLocation``
+   Cell array with one ``n_contacts x 3`` array of contact coordinates per
+   hemisphere (right first).
+
+``stimSetMode``, ``Phi_vector``
+   The axons are centered on the active contacts, i.e. contacts with an
+   amplitude that is neither zero nor NaN. Without StimSets
+   (``stimSetMode`` false), the amplitudes are read from ``Phi_vector``
+   (``2 x n_contacts``, right hemisphere first). With StimSets, a contact is
+   active if it is active in any protocol of the StimSets protocol file. At
+   least one contact has to be active.
+
+The other files are expected in the stimulation folder, with ``<hemi>``
+being ``rh`` or ``lh``, ``<n>`` being 1 (right) or 2 (left) and ``<i>``
+being 0 (right) or 1 (left):
+
+Fiber file
+   ``<connectome>/data<n>.mat``, written by Lead-DBS. For Multi-Tract
+   connectomes, the folder is named without the ``'Multi-Tract: '`` prefix.
+
+StimSets protocol file
+   ``OSS_sim_files_<hemi>/Current_protocols_<i>.csv``, one row per
+   protocol and one column per contact, with a header row.
+
+Allocated axons
+   ``OSS_sim_files_<hemi>/Allocated_axons.h5``
+
+Output files
+^^^^^^^^^^^^
+
+The allocated axons are stored in the HDF5 file given in the settings, with
+one group per pathway and one dataset ``axon<i>`` per axon. The attribute
+``inx`` of a dataset holds the id of the fiber the axon was placed on. No
+group is created for a pathway without fibers.
+
+Next to it, ``Allocated_axons_parameters.json`` describes the allocation for
+the pathway activation step (axon model, number of nodes of Ranvier, axon
+diameters and the numbers of seeded and original fibers per pathway).
+Pathways without axons are left out. Both files are overwritten if they
+exist.
+
 Related pages
 -------------
 
@@ -197,6 +365,13 @@ Fiber input
 ^^^^^^^^^^^
 
 .. automodule:: ossdbs.axon_processing.fibers
+    :members:
+    :show-inheritance:
+
+Allocation settings
+^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: ossdbs.axon_processing.allocation_config
     :members:
     :show-inheritance:
 
