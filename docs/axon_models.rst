@@ -160,9 +160,20 @@ v7.3 files store arrays in column-major order, so a file written with
 ``(4, n_points)`` or ``(5, n_points)``). Files that seem to be stored in the
 wrong orientation are rejected with a corresponding message.
 
-To check a file, read it with
-:func:`ossdbs.axon_processing.fibers.read_leaddbs_fibers`. It raises :class:`~ossdbs.axon_processing.fibers.AxonInputError` with the
-file, the pathway and the field if the content does not follow the format:
+Validation
+^^^^^^^^^^
+
+When axons are allocated, with ``prepareaxonmodel`` or
+:meth:`~ossdbs.axon_processing.axon_models.AxonModels.convert_fibers_to_axons`, all fiber
+files are read and validated before anything is written. If a file does not
+follow the format, an :class:`~ossdbs.axon_processing.fibers.AxonInputError`
+names the file, the pathway and the field, and no output is written.
+Otherwise, an existing file of allocated axons (``Allocated_axons.h5`` when
+called from Lead-DBS) is overwritten.
+
+To check a file beforehand, read it with
+:func:`ossdbs.axon_processing.fibers.read_leaddbs_fibers`, which applies the
+same checks:
 
 .. code-block:: python
 
