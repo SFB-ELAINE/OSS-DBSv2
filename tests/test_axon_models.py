@@ -733,6 +733,28 @@ class TestImportLeadDBS:
 
         np.testing.assert_array_equal(model.centering_coordinates, [contacts[1]])
 
+    @pytest.mark.parametrize(
+        ("rows", "active_contacts"),
+        [
+            (["nan,-1.0,0.0"], [1]),
+            (["nan,-1.0,0.0", "0.0,0.0,2.0"], [1, 2]),
+        ],
+    )
+    def test_stimsets_protocols(self, tmp_path, rows, active_contacts):
+        contacts = _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "MyConnectome", stimsets=True
+        )
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        (tmp_path / "OSS_sim_files_rh" / "Current_protocols_0.csv").write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        np.testing.assert_array_equal(
+            model.centering_coordinates, contacts[active_contacts]
+        )
+
     def test_allocation_from_leaddbs_multitract(self, tmp_path):
         """Lead-DBS route end to end, with a connectome name containing spaces."""
         connectome_folder = "DBS Tractography Atlas v2.1 (Rajamani 2024)"
