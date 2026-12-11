@@ -632,3 +632,128 @@ class TestConvertFibersToAxons:
                 pathway_mat_file=[str(tmp_path / "tract.mat")],
                 axon_diams_all=[3.0, 5.7],
             )
+
+
+def _matlab_char(parent, name, text):
+    """Character array as stored by MATLAB in v7.3 files."""
+    dataset = parent.create_dataset(
+        name, data=np.array([[ord(c)] for c in text], dtype=np.uint16)
+    )
+    dataset.attrs["MATLAB_class"] = np.bytes_("char")
+    return dataset
+
+
+def _write_leaddbs_parameters(
+    path, connectome, tract_names=(), stimsets=False, n_tracts=None
+):
+    """Write a minimal oss-dbs_parameters.mat (v7.3) as Lead-DBS does.
+
+    Only the fields read by AxonModels are written: the settings struct with
+    neuronModel, connectome, connectomeTractNames (cell), stimSetMode,
+    Phi_vector (2 x n_contacts, right hemisphere first), contactLocation
+    (cell with one n_contacts x 3 array per hemisphere), axonLength and
+    fiberDiameter (one entry per pathway).
+    MATLAB stores arrays column-major, so all arrays are transposed.
+
+    Returns the contact coordinates of the right hemisphere.
+    """
+    n_tracts = n_tracts if n_tracts is not None else max(len(tract_names), 1)
+    contacts = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 4.0]])
+    with h5py.File(path, "w", userblock_size=512) as file:
+        refs = file.create_group("#refs#")
+        settings = file.create_group("settings")
+        settings.attrs["MATLAB_class"] = np.bytes_("struct")
+        _matlab_char(settings, "neuronModel", "McNeal1976")
+        _matlab_char(settings, "connectome", connectome)
+
+        name_refs = [
+            _matlab_char(refs, f"tract{i}", name).ref
+            for i, name in enumerate(tract_names)
+        ]
+        dataset = settings.create_dataset(
+            "connectomeTractNames",
+            data=np.array([name_refs], dtype=h5py.ref_dtype).reshape(1, -1),
+        )
+        dataset.attrs["MATLAB_class"] = np.bytes_("cell")
+
+        location_refs = []
+        for hemi, sign in (("rh", 1.0), ("lh", -1.0)):
+            refs.create_dataset(f"loc_{hemi}", data=(sign * contacts).T)
+            location_refs.append([refs[f"loc_{hemi}"].ref])
+        dataset = settings.create_dataset(
+            "contactLocation", data=np.array(location_refs, dtype=h5py.ref_dtype)
+        )
+        dataset.attrs["MATLAB_class"] = np.bytes_("cell")
+
+        settings.create_dataset("stimSetMode", data=np.array([[float(stimsets)]]))
+        # right hemisphere: contact 1 active; left hemisphere: no stimulation
+        phi_vector = np.array([[np.nan, -1.0, 0.0], [np.nan, np.nan, np.nan]])
+        settings.create_dataset("Phi_vector", data=phi_vector.T)
+        settings.create_dataset("axonLength", data=np.full((1, n_tracts), 10.0))
+        settings.create_dataset("fiberDiameter", data=np.full((1, n_tracts), 3.0))
+    return contacts
+
+
+class TestImportLeadDBS:
+    """Tests for reading oss-dbs_parameters.mat written by Lead-DBS."""
+
+    @pytest.mark.parametrize(
+        "connectome_folder",
+        ["PetersenLUIC", "DBS Tractography Atlas v2.1 (Rajamani 2024)"],
+    )
+    def test_multitract_connectome_folder(self, tmp_path, connectome_folder):
+        _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat",
+            f"Multi-Tract: {connectome_folder}",
+            ["DRTT", "BA6"],
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        assert model.pathway_mat_file == [
+            str(tmp_path / connectome_folder / "data1.mat")
+        ]
+        assert model.projection_names == ["DRTT", "BA6"]
+
+    def test_connectome_folder_with_spaces(self, tmp_path):
+        name = "HCP 32 MGH (Horn 2017)"
+        _write_leaddbs_parameters(tmp_path / "oss-dbs_parameters.mat", name)
+
+        model = AxonModels(str(tmp_path), 1, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        assert model.pathway_mat_file == [str(tmp_path / name / "data2.mat")]
+        assert model.projection_names == ["default"]
+
+    def test_active_contacts_center_axons(self, tmp_path):
+        contacts = _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "MyConnectome"
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        np.testing.assert_array_equal(model.centering_coordinates, [contacts[1]])
+
+    def test_allocation_from_leaddbs_multitract(self, tmp_path):
+        """Lead-DBS route end to end, with a connectome name containing spaces."""
+        connectome_folder = "DBS Tractography Atlas v2.1 (Rajamani 2024)"
+        _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat",
+            f"Multi-Tract: {connectome_folder}",
+            ["DRTT", "BA6"],
+        )
+        (tmp_path / connectome_folder).mkdir()
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        scipy.io.savemat(
+            tmp_path / connectome_folder / "data1.mat",
+            {"DRTT": _straight_fibers([0.0, 1.0]), "BA6": _straight_fibers([2.0])},
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        model.convert_fibers_to_axons()
+
+        output = tmp_path / "OSS_sim_files_rh"
+        params = json.loads((output / "Allocated_axons_parameters.json").read_text())
+        assert params["N_seeded_neurons"] == [2, 1]
+        assert params["connectome_name"] == f"Multi-Tract: {connectome_folder}"
+        with h5py.File(output / "Allocated_axons.h5") as file:
+            assert sorted(file) == ["BA6", "DRTT"]
