@@ -1087,3 +1087,21 @@ class TestPathwayMatching:
 
         assert (allocation / "pam" / "Pathway_status_BA6.json").is_file()
         assert (allocation / "pam" / "Pathway_status_DRTT.json").is_file()
+
+    @requires_neuron
+    def test_axons_of_another_model(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        # the axons were allocated for MRG2002
+        parameters["Axon_Model_Type"] = "McNeal1976"
+        simulator = get_neuron_model("McNeal1976", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="allocated for another axon model"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )

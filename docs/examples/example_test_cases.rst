@@ -126,7 +126,7 @@ This example shows pathway-based evaluation of electric fields.
 - Field values are sampled along axon trajectories defined in an ``.h5`` file.
 - The ``.h5`` file must contain groups (pathways) containing datasets (axons):
   ``axon0``, ``axon1``, ``axon2``, etc.
-- Each dataset contains a 3×N array of spatial coordinates.
+- Each dataset contains an N×3 array of the points of one axon (coordinates in mm).
 - Results are stored in ``.h5`` format using the same structure.
 
 

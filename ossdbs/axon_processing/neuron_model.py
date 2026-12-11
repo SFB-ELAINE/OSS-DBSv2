@@ -607,6 +607,14 @@ class NeuronSimulator(ABC):
             _logger.debug(f"n_segments_actual: {n_segments_actual}")
         else:
             n_segments_actual = axon_morphology.n_segments
+        n_points = len(pathway_dataset["axon0"]["Points[mm]"]) if N_neurons else 0
+        if N_neurons and n_points != n_segments_actual:
+            raise AxonInputError(
+                f"Pathway '{pathway_name}': the axons have {n_points} points, but "
+                f"{self._pathways_dict['Axon_Model_Type']} with {axon_diam} um and "
+                f"{n_Ranvier} nodes of Ranvier needs {n_segments_actual}. Were the "
+                "axons allocated for another axon model?"
+            )
         stepsPerMs = int(1.0 / self.signal_dict["time_step"])
 
         # Modify HOC file BEFORE any multiprocessing starts
