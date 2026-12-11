@@ -339,16 +339,42 @@ Allocated axons
 Output files
 ^^^^^^^^^^^^
 
-The allocated axons are stored in the HDF5 file given in the settings, with
-one group per pathway and one dataset ``axon<i>`` per axon. The attribute
-``inx`` of a dataset holds the id of the fiber the axon was placed on. No
-group is created for a pathway without fibers.
+The allocation writes two files, which are overwritten if they exist. They
+are the input of the pathway activation step and are given in the OSS-DBS
+input settings: the axons in ``PointModel.Pathway.FileName``, the parameter
+file in ``PathwayFile``. Both files are validated when they are read.
 
-Next to it, ``Allocated_axons_parameters.json`` describes the allocation for
-the pathway activation step (axon model, number of nodes of Ranvier, axon
-diameters and the numbers of seeded and original fibers per pathway).
-Pathways without axons are left out. Both files are overwritten if they
-exist.
+Allocated axons (HDF5, the file given in the settings)
+   One group per pathway, named after the pathway, with one dataset
+   ``axon0``, ``axon1``, ... per axon. Each dataset is an
+   ``n_points x 3`` array with the coordinates in mm of the compartments of
+   the axon. Its attribute ``inx`` holds the id of the fiber the axon was
+   placed on. No group is created for a pathway without fibers.
+
+``Allocated_axons_parameters.json`` (next to the HDF5 file)
+   A JSON object with the keys
+
+   - ``Axon_Model_Type``: axon model
+   - ``connectome_name``: name of the connectome
+   - ``pathway_names``: names of the pathways with axons
+   - ``axon_diams``: fiber diameter in micrometers
+   - ``n_Ranvier``: number of nodes of Ranvier per axon
+   - ``N_seeded_neurons``: number of allocated axons
+   - ``N_orig_neurons``: number of fibers before pre-filtering, the
+     reference for the percentage of activated fibers
+   - ``Name_prepared_neuron_array``: the HDF5 file
+
+   All keys but the last are lists with one entry per pathway, in the order
+   of ``pathway_names``. They are matched to the HDF5 groups by name. Files
+   written by older versions have no ``pathway_names``; their lists are
+   matched to the groups by position, which assumes the pathways were
+   allocated in alphabetical order. A warning is logged in this case.
+
+Axons that are (partially) outside the computational domain are not
+simulated. If this applies to more than 10 % of all axons, a warning is
+logged, and if it applies to all of them, the simulation stops. The usual
+cause is that the fibers are not in the coordinate system of the images, or
+that the domain is too small for the axon length.
 
 Related pages
 -------------
@@ -374,6 +400,12 @@ Allocation settings
 .. automodule:: ossdbs.axon_processing.allocation_config
     :members:
     :show-inheritance:
+
+Allocated axons
+^^^^^^^^^^^^^^^
+
+.. automodule:: ossdbs.axon_processing.allocated_axons
+    :members:
 
 Axon models
 ^^^^^^^^^^^

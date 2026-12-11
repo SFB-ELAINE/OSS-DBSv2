@@ -1,6 +1,7 @@
 # Copyright 2023, 2024 Julius Zimmermann
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import json
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -446,6 +447,20 @@ class TestRunStimSets:
         mock_vc.run_full_analysis.assert_called()
 
 
+# minimal valid Allocated_axons_parameters.json
+_PAM_PARAMETERS = json.dumps(
+    {
+        "Axon_Model_Type": "MRG2002",
+        "connectome_name": "test",
+        "pathway_names": ["tract"],
+        "axon_diams": [5.7],
+        "n_Ranvier": [21],
+        "N_seeded_neurons": [1],
+        "N_orig_neurons": [1],
+    }
+)
+
+
 class TestRunPAM:
     """Tests for run_PAM function."""
 
@@ -465,7 +480,7 @@ class TestRunPAM:
 
         # Create pathway file
         pathway_file = tmp_path / "pathway.json"
-        pathway_file.write_text('{"Axon_Model_Type": "MRG2002"}')
+        pathway_file.write_text(_PAM_PARAMETERS)
 
         # Create time domain solution file
         output_path = tmp_path / "output"
@@ -500,7 +515,7 @@ class TestRunPAM:
 
         # Create pathway file
         pathway_file = tmp_path / "pathway.json"
-        pathway_file.write_text('{"Axon_Model_Type": "MRG2002"}')
+        pathway_file.write_text(_PAM_PARAMETERS)
 
         # Create output directory
         output_path = tmp_path / "output"
@@ -542,7 +557,7 @@ class TestRunPAM:
 
         # Create pathway file
         pathway_file = tmp_path / "pathway.json"
-        pathway_file.write_text('{"Axon_Model_Type": "MRG2002"}')
+        pathway_file.write_text(_PAM_PARAMETERS)
 
         output_path = tmp_path / "output"
         output_path.mkdir()
@@ -571,7 +586,7 @@ class TestRunPAM:
         from ossdbs.api import run_PAM
 
         pathway_file = tmp_path / "pathway.json"
-        pathway_file.write_text('{"Axon_Model_Type": "MRG2002"}')
+        pathway_file.write_text(_PAM_PARAMETERS)
         stimsets_file = tmp_path / "Current_protocols_0.csv"
         stimsets_file.write_text(
             "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"

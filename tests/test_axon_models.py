@@ -541,7 +541,8 @@ class TestConvertFibersToAxons:
             connectome_name="Multi-Tract: Test",
         )
 
-        # the empty pathway is left out
+        # the empty pathway is left out, the order of allocation is kept
+        assert params["pathway_names"] == ["DRTT", "BA6"]
         assert params["N_seeded_neurons"] == [2, 1]
         assert params["axon_diams"] == [3.0, 5.7]
         with h5py.File(tmp_path / "Allocated_axons.h5") as file:
