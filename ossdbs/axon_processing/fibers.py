@@ -26,7 +26,7 @@ from scipy.io.matlab import MatReadError, mat_struct
 
 _logger = logging.getLogger(__name__)
 
-__all__ = ("AxonInputError", "FiberBundle", "read_leaddbs_fibers")
+__all__ = ("AxonInputError", "FiberBundle", "load_mat_file", "read_leaddbs_fibers")
 
 
 class AxonInputError(ValueError):
@@ -96,11 +96,54 @@ class FiberBundle:
     orig_count: int
 
     def __post_init__(self) -> None:
-        """Validate all fields."""
-        self._validate_name()
-        self._validate_streamlines()
-        self._validate_ids()
-        self._validate_orig_count()
+        """Validate and normalize all fields."""
+        if not isinstance(self.name, str) or not self.name or "/" in self.name:
+            raise AxonInputError(
+                "Fiber bundle name must be a non-empty string without '/' "
+                f"(it is used as HDF5 group name), got {self.name!r}."
+            )
+
+        self.streamlines = [np.asarray(s) for s in self.streamlines]
+        for index, s in enumerate(self.streamlines):
+            if (
+                s.ndim != 2
+                or s.shape[0] < 2
+                or s.shape[1] != 3
+                or s.dtype.kind not in "iuf"
+                or not np.all(np.isfinite(s))
+            ):
+                raise self._error(
+                    f"fiber at position {index} must be an (n, 3) array of finite "
+                    f"numbers with n >= 2, got shape {s.shape} and data type "
+                    f"{s.dtype}."
+                )
+
+        ids = np.asarray(self.ids)
+        if ids.shape != (len(self.streamlines),):
+            raise self._error(
+                f"one id per fiber is required, got ids of shape {ids.shape} "
+                f"for {len(self.streamlines)} fibers."
+            )
+        if ids.dtype.kind not in "iuf" or not np.all(np.mod(ids, 1) == 0):
+            raise self._error("ids must be whole numbers.")
+        self.ids = ids.astype(np.int64)
+        unique_ids, counts = np.unique(self.ids, return_counts=True)
+        if np.any(counts > 1):
+            duplicates = unique_ids[counts > 1][:5].tolist()
+            raise self._error(
+                f"ids must be unique, duplicated: {duplicates}. "
+                "Results are mapped back to fibers by id."
+            )
+
+        count = self.orig_count
+        if isinstance(count, bool) or not isinstance(count, numbers.Integral):
+            raise self._error(f"orig_count must be an integer, got {count!r}.")
+        if count < len(self.streamlines):
+            raise self._error(
+                f"orig_count ({count}) is smaller than the number of fibers "
+                f"({len(self.streamlines)})."
+            )
+        self.orig_count = int(count)
 
     @property
     def n_streamlines(self) -> int:
@@ -109,78 +152,6 @@ class FiberBundle:
 
     def _error(self, message: str) -> AxonInputError:
         return AxonInputError(f"Fiber bundle '{self.name}': {message}")
-
-    def _validate_name(self) -> None:
-        if not isinstance(self.name, str) or not self.name:
-            raise AxonInputError(
-                f"Fiber bundle name must be a non-empty string, got {self.name!r}."
-            )
-        if "/" in self.name:
-            raise self._error(
-                "name must not contain '/', because it is used as HDF5 group name."
-            )
-
-    def _validate_streamlines(self) -> None:
-        streamlines = [np.asarray(streamline) for streamline in self.streamlines]
-        for index, streamline in enumerate(streamlines):
-            if streamline.ndim != 2 or streamline.shape[1] != 3:
-                raise self._error(
-                    f"fiber at position {index} must have shape (n, 3), "
-                    f"got {streamline.shape}."
-                )
-            if streamline.shape[0] < 2:
-                raise self._error(
-                    f"fiber at position {index} has {streamline.shape[0]} point(s), "
-                    "at least 2 are required."
-                )
-            if streamline.dtype.kind not in "iuf":
-                raise self._error(
-                    f"fiber at position {index} must contain real numbers, "
-                    f"got data type {streamline.dtype}."
-                )
-            if not np.all(np.isfinite(streamline)):
-                raise self._error(
-                    f"fiber at position {index} contains NaN or infinite coordinates."
-                )
-        self.streamlines = streamlines
-
-    def _validate_ids(self) -> None:
-        ids = np.asarray(self.ids)
-        if ids.ndim != 1:
-            raise self._error(f"ids must be one-dimensional, got shape {ids.shape}.")
-        if len(ids) != len(self.streamlines):
-            raise self._error(
-                f"got {len(ids)} ids for {len(self.streamlines)} fibers, "
-                "one id per fiber is required."
-            )
-        if ids.dtype.kind == "f":
-            if not np.all(np.isfinite(ids)) or not np.all(ids == np.round(ids)):
-                raise self._error("ids must be whole numbers.")
-            ids = ids.astype(np.int64)
-        elif ids.dtype.kind not in "iu":
-            raise self._error(f"ids must be integers, got data type {ids.dtype}.")
-        unique_ids, counts = np.unique(ids, return_counts=True)
-        if np.any(counts > 1):
-            duplicates = unique_ids[counts > 1]
-            shown = ", ".join(str(i) for i in duplicates[:5])
-            more = " ..." if len(duplicates) > 5 else ""
-            raise self._error(
-                f"ids must be unique, duplicated: {shown}{more}. "
-                "Results are mapped back to fibers by id."
-            )
-        self.ids = ids
-
-    def _validate_orig_count(self) -> None:
-        count = self.orig_count
-        if isinstance(count, bool) or not isinstance(count, numbers.Integral):
-            raise self._error(f"orig_count must be an integer, got {count!r}.")
-        count = int(count)
-        if count < len(self.streamlines):
-            raise self._error(
-                f"orig_count ({count}) is smaller than the number of fibers "
-                f"({len(self.streamlines)})."
-            )
-        self.orig_count = count
 
 
 def read_leaddbs_fibers(
@@ -238,31 +209,19 @@ def read_leaddbs_fibers(
     if isinstance(names, str):
         names = [names]
 
-    variables = _load_mat_file(path)
+    variables = load_mat_file(path)
 
     if "fibers" in variables and not isinstance(variables["fibers"], dict):
-        return [_read_single_pathway(path, variables, names)]
-    return _read_multiple_pathways(path, variables, names)
+        # single pathway, named after the file unless a name is given
+        if names is not None and len(names) != 1:
+            raise AxonInputError(
+                f"{path}: file contains a single pathway, but {len(names)} names "
+                f"were given: {list(names)}."
+            )
+        name = path.stem if names is None else names[0]
+        return [_bundle_from_fields(variables, name, source=str(path))]
 
-
-def _read_single_pathway(
-    path: Path, variables: dict, names: Sequence[str] | None
-) -> FiberBundle:
-    if names is None:
-        name = path.stem
-    elif len(names) == 1:
-        name = names[0]
-    else:
-        raise AxonInputError(
-            f"{path}: file contains a single pathway, but {len(names)} names "
-            f"were given: {list(names)}."
-        )
-    return _bundle_from_fields(variables, name, source=str(path))
-
-
-def _read_multiple_pathways(
-    path: Path, variables: dict, names: Sequence[str] | None
-) -> list[FiberBundle]:
+    # one struct per pathway
     pathways = {
         key: value for key, value in variables.items() if isinstance(value, dict)
     }
@@ -271,8 +230,7 @@ def _read_multiple_pathways(
             f"{path}: no fibers found. Expected either a variable 'fibers' "
             "(single pathway) or one struct per pathway with a field 'fibers'."
         )
-    if names is None:
-        names = list(pathways)
+    names = list(pathways) if names is None else names
     missing = [name for name in names if name not in pathways]
     if missing:
         raise AxonInputError(
@@ -293,48 +251,32 @@ def _bundle_from_fields(fields: dict, name: str, source: str) -> FiberBundle:
             f"{source}: 'voxmm' is {voxmm!r}, but fiber coordinates must be "
             "given in mm ('mm'). Convert voxel coordinates to mm first."
         )
-
-    fibers = fields.get("fibers")
-    idx = fields.get("idx")
-    if fibers is None:
-        raise AxonInputError(f"{source}: required field 'fibers' is missing.")
-    if idx is None:
+    missing = [key for key in ("fibers", "idx") if fields.get(key) is None]
+    if missing:
         raise AxonInputError(
-            f"{source}: required field 'idx' (number of points per fiber) is missing."
+            f"{source}: required field(s) {missing} missing ('idx' is the number "
+            "of points per fiber)."
         )
-    fibers = np.asarray(fibers)
-    idx = np.asarray(idx)
+    fibers = np.asarray(fields["fibers"])
+    idx = np.asarray(fields["idx"])
 
-    if fibers.size == 0 or idx.size == 0:
-        if fibers.size != 0 or idx.size != 0:
-            raise AxonInputError(
-                f"{source}: 'fibers' and 'idx' must either both be empty "
-                f"or both be non-empty, got {fibers.size} and {idx.size} elements."
-            )
+    orig_count = np.asarray(fields.get("origNum", []))
+    if orig_count.size == 0:
+        orig_count = None
+    elif orig_count.size != 1 or orig_count.dtype.kind not in "iuf":
+        raise AxonInputError(f"{source}: 'origNum' must be a single number.")
+    elif orig_count.item() % 1 != 0:
+        raise AxonInputError(f"{source}: 'origNum' must be a whole number.")
+    else:
+        orig_count = int(orig_count.item())
+
+    if fibers.size == 0 and idx.size == 0:
         _logger.info(f"{source}: pathway contains no fibers.")
-        orig_count = _read_orig_count(fields, default=0, source=source)
-        return FiberBundle(name, [], np.empty(0, dtype=np.int64), orig_count)
+        return FiberBundle(name, [], np.empty(0, dtype=np.int64), orig_count or 0)
 
-    fibers = _check_fibers_array(fibers, source)
-    idx = _check_idx(idx, n_points=fibers.shape[0], source=source)
-
-    ends = np.cumsum(idx)
-    starts = ends - idx
-    point_ids = fibers[:, 3]
-    ids = point_ids[starts]
-    inconsistent = np.flatnonzero(np.repeat(ids, idx) != point_ids)
-    if inconsistent.size > 0:
-        fiber_position = int(np.searchsorted(ends, inconsistent[0], side="right"))
-        raise AxonInputError(
-            f"{source}: the id column (4th column of 'fibers') changes within "
-            f"fiber at position {fiber_position}. Each fiber, as defined by "
-            "'idx', must have a single id."
-        )
-
-    streamlines = np.split(fibers[:, :3], ends[:-1])
-    orig_count = _read_orig_count(fields, default=None, source=source)
+    streamlines, ids = _split_fibers(fibers, idx, source)
     if orig_count is None:
-        orig_count = len(idx)
+        orig_count = len(ids)
         _logger.warning(
             f"{source}: 'origNum' is missing, percentages of activated fibers "
             f"will refer to the {orig_count} fibers in this file."
@@ -345,63 +287,76 @@ def _bundle_from_fields(fields: dict, name: str, source: str) -> FiberBundle:
         raise AxonInputError(f"{source}: {err}") from err
 
 
-def _check_fibers_array(fibers: np.ndarray, source: str) -> np.ndarray:
-    if fibers.ndim != 2 or fibers.shape[1] not in (4, 5):
+def _split_fibers(
+    fibers: np.ndarray, idx: np.ndarray, source: str
+) -> tuple[list[np.ndarray], np.ndarray]:
+    """Split the 'fibers' array into fibers by 'idx'; return them and their ids."""
+    if fibers.size == 0 or idx.size == 0:
+        raise AxonInputError(
+            f"{source}: 'fibers' and 'idx' must either both be empty "
+            f"or both be non-empty, got {fibers.size} and {idx.size} elements."
+        )
+    if (
+        fibers.ndim != 2
+        or fibers.shape[1] not in (4, 5)
+        or fibers.dtype.kind not in "iuf"
+    ):
         hint = ""
-        if fibers.ndim == 2 and fibers.shape[0] in (4, 5):
+        if fibers.ndim == 2 and fibers.shape[0] in (4, 5) and fibers.shape[1] > 5:
             hint = (
                 " The array seems to be transposed. MATLAB stores arrays "
                 "column-major; files written from Python with h5py must "
                 "store 'fibers' with shape (4 or 5, n_points)."
             )
         raise AxonInputError(
-            f"{source}: 'fibers' must have shape (n_points, 4) or "
-            f"(n_points, 5), got {fibers.shape}.{hint}"
+            f"{source}: 'fibers' must be a numeric array of shape (n_points, 4) "
+            f"or (n_points, 5), got {fibers.shape} ({fibers.dtype}).{hint}"
         )
-    if fibers.dtype.kind not in "iuf":
+    if (
+        idx.ndim > 2
+        or (idx.ndim == 2 and 1 not in idx.shape)
+        or idx.dtype.kind not in "iuf"
+        or not np.all(np.isfinite(idx))
+        or not np.all(idx % 1 == 0)
+        or np.any(idx < 1)
+    ):
         raise AxonInputError(
-            f"{source}: 'fibers' must contain real numbers, "
-            f"got data type {fibers.dtype}."
+            f"{source}: 'idx' must be a vector of positive whole numbers, "
+            f"got shape {idx.shape}."
         )
-    return fibers
-
-
-def _check_idx(idx: np.ndarray, n_points: int, source: str) -> np.ndarray:
-    if idx.ndim > 2 or (idx.ndim == 2 and 1 not in idx.shape):
-        raise AxonInputError(f"{source}: 'idx' must be a vector, got {idx.shape}.")
-    idx = idx.ravel()
-    if idx.dtype.kind not in "iuf" or not np.all(np.isfinite(idx)):
-        raise AxonInputError(f"{source}: 'idx' must contain finite numbers.")
-    if not np.all(idx == np.round(idx)) or np.any(idx < 1):
-        raise AxonInputError(f"{source}: 'idx' must contain positive whole numbers.")
-    idx = idx.astype(np.int64)
-    if idx.sum() != n_points:
+    idx = idx.ravel().astype(np.int64)
+    if idx.sum() != fibers.shape[0]:
         raise AxonInputError(
             f"{source}: sum of 'idx' ({idx.sum()}) does not match the number "
-            f"of points in 'fibers' ({n_points})."
+            f"of points in 'fibers' ({fibers.shape[0]})."
         )
-    return idx
+
+    ends = np.cumsum(idx)
+    point_ids = fibers[:, 3]
+    ids = point_ids[ends - idx]
+    inconsistent = np.flatnonzero(np.repeat(ids, idx) != point_ids)
+    if inconsistent.size > 0:
+        fiber_position = int(np.searchsorted(ends, inconsistent[0], side="right"))
+        raise AxonInputError(
+            f"{source}: the id column (4th column of 'fibers') changes within "
+            f"fiber at position {fiber_position}. Each fiber, as defined by "
+            "'idx', must have a single id."
+        )
+    return np.split(fibers[:, :3], ends[:-1]), ids
 
 
-def _read_orig_count(fields: dict, default: int | None, source: str) -> int | None:
-    value = fields.get("origNum")
-    if value is None or np.asarray(value).size == 0:
-        return default
-    value = np.asarray(value)
-    if value.size != 1 or value.dtype.kind not in "iuf":
-        raise AxonInputError(f"{source}: 'origNum' must be a single number.")
-    value = value.item()
-    if value != round(value):
-        raise AxonInputError(f"{source}: 'origNum' must be a whole number.")
-    return int(value)
+def load_mat_file(path: str | Path) -> dict:
+    """Load a MAT-file of any version into nested dictionaries.
 
+    Structs become dictionaries, character arrays strings and cell arrays
+    lists. Numeric arrays keep MATLAB's (row, column) orientation, and empty
+    arrays become arrays of size zero. Other content (objects) becomes
+    ``None``.
 
-def _load_mat_file(path: Path) -> dict:
-    """Load a MAT-file into nested dictionaries.
-
-    Structs become dictionaries, character arrays become strings, numeric
-    arrays keep MATLAB's (row, column) orientation and empty arrays become
-    arrays of size zero. Other content (cells, objects) becomes ``None``.
+    Raises
+    ------
+    AxonInputError
+        If the file cannot be read as MAT-file.
     """
     if h5py.is_hdf5(path):
         with h5py.File(path, "r") as file:
@@ -429,8 +384,9 @@ def _h5_value(node):
     if node.attrs.get("MATLAB_empty", 0):
         return np.empty((0, 0))
     data = np.asarray(node[()])
+    if matlab_class == "cell":
+        return [_h5_value(node.file[ref]) for ref in data.T.ravel()]
     if data.dtype.kind == "O":
-        # cell arrays and other references are not part of the fiber format
         return None
     if matlab_class == "char":
         return "".join(chr(code) for code in data.T.ravel())
@@ -446,7 +402,8 @@ def _mat_value(value):
         if value.dtype.kind == "O":
             if value.size == 1 and isinstance(value.item(), mat_struct):
                 return _mat_value(value.item())
-            return None
+            # cell array
+            return [_mat_value(item) for item in value.T.ravel()]
         if value.dtype.kind == "U":
             return "".join(value.ravel())
     return value

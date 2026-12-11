@@ -103,7 +103,7 @@ class TestFiberBundle:
             FiberBundle("tract", [_streamline(), _streamline()], [1], 2)
 
     def test_ids_must_be_unique(self):
-        with pytest.raises(AxonInputError, match="unique, duplicated: 4"):
+        with pytest.raises(AxonInputError, match=r"unique, duplicated: \[4\]"):
             FiberBundle("tract", [_streamline(), _streamline()], [4, 4], 2)
 
     def test_fractional_ids_rejected(self):
@@ -111,7 +111,7 @@ class TestFiberBundle:
             FiberBundle("tract", [_streamline()], [1.5], 1)
 
     def test_non_numeric_ids_rejected(self):
-        with pytest.raises(AxonInputError, match="integers"):
+        with pytest.raises(AxonInputError, match="whole numbers"):
             FiberBundle("tract", [_streamline()], ["1"], 1)
 
     def test_orig_count_smaller_than_fibers(self):
@@ -238,15 +238,20 @@ class TestReadSinglePathway:
 
     def test_single_point_fiber_rejected(self, tmp_path, write_mat):
         write_mat(tmp_path / "f.mat", _make_pathway([2, 1]))
-        with pytest.raises(AxonInputError, match="position 1 has 1 point"):
+        with pytest.raises(
+            AxonInputError, match=r"position 1 must be.*n >= 2, got shape \(1, 3\)"
+        ):
             read_leaddbs_fibers(tmp_path / "f.mat")
 
     def test_wrong_number_of_columns(self, tmp_path, write_mat):
         fields = _make_pathway([2, 3])
         fields["fibers"] = fields["fibers"][:, :3]
         write_mat(tmp_path / "f.mat", fields)
-        with pytest.raises(AxonInputError, match="'fibers' must have shape"):
+        with pytest.raises(
+            AxonInputError, match="'fibers' must be a numeric array"
+        ) as err:
             read_leaddbs_fibers(tmp_path / "f.mat")
+        assert "transposed" not in str(err.value)
 
     def test_python_orientation_in_hdf5_gets_hint(self, tmp_path):
         fields = _make_pathway([3, 4])
