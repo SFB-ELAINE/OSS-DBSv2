@@ -1049,3 +1049,41 @@ class TestPathwayMatching:
             simulator.process_pathways(
                 simulator.load_solution(str(allocation / "td.h5"))
             )
+
+    @requires_neuron
+    def test_unknown_pathway(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        parameters["pathway_names"] = ["DRTT", "SMA"]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="Pathway 'BA6' is not in"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )
+
+    @requires_neuron
+    def test_old_parameter_file_matched_by_position(self, allocation):
+        """Files without pathway_names: lists in alphabetical pathway order."""
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        # reorder to alphabetical order (BA6, DRTT) and drop the names
+        names = parameters.pop("pathway_names")
+        for key in ("axon_diams", "n_Ranvier", "N_seeded_neurons", "N_orig_neurons"):
+            values = dict(zip(names, parameters[key], strict=True))
+            parameters[key] = [values["BA6"], values["DRTT"]]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        assert (allocation / "pam" / "Pathway_status_BA6.json").is_file()
+        assert (allocation / "pam" / "Pathway_status_DRTT.json").is_file()

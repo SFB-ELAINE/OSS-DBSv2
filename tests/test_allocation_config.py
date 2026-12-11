@@ -21,6 +21,7 @@ from ossdbs.axon_processing.axon_default_MRG2002 import MRG2002_FIBER_DIAMETERS
 from ossdbs.axon_processing.fibers import AxonInputError
 from tests.matlab_files import (
     CONTACTS,
+    PHI_VECTOR,
     write_leaddbs_parameters,
     write_stim_protocols,
 )
@@ -75,7 +76,7 @@ class TestAxonAllocationConfig:
 
     def test_duplicate_pathway_names(self):
         pathways = [PathwaySettings("a", 5.7, 10.0), PathwaySettings("a", 5.7, 10.0)]
-        with pytest.raises(AxonInputError, match=r"unique, got \['a'\]"):
+        with pytest.raises(AxonInputError, match=r"must be unique, got \['a', 'a'\]"):
             _config(pathways=pathways)
 
     @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf")])
@@ -85,7 +86,7 @@ class TestAxonAllocationConfig:
 
     @pytest.mark.parametrize("value", ["5.7", True, None])
     def test_axon_diameter_number(self, value):
-        with pytest.raises(AxonInputError, match="must be a number"):
+        with pytest.raises(AxonInputError, match="must be a positive number"):
             _config(pathways=[PathwaySettings("tract", value, 10.0)])
 
     def test_numbers_converted_to_float(self):
@@ -142,7 +143,7 @@ class TestAxonAllocationConfig:
             _config(centering_coordinates=[["a", "b", "c"]])
 
     def test_centering_coordinates_empty(self):
-        with pytest.raises(AxonInputError, match="At least one centering"):
+        with pytest.raises(AxonInputError, match="non-empty list of finite"):
             _config(centering_coordinates=np.empty((0, 3)))
 
     def test_centering_coordinates_finite(self):
@@ -162,10 +163,6 @@ class TestAxonAllocationConfig:
     def test_invalid_output_file(self, output_file):
         with pytest.raises(AxonInputError, match="output file"):
             _config(output_file=output_file)
-
-    def test_invalid_connectome_name(self):
-        with pytest.raises(AxonInputError, match="connectome_name"):
-            _config(connectome_name=3)
 
 
 def _write_json(tmp_path, **changes):
@@ -382,7 +379,7 @@ class TestReadLeadDBSConfig:
             "Conn",
             phi_vector=[[np.nan, 0.0, np.nan], [np.nan, np.nan, -2.0]],
         )
-        with pytest.raises(AxonInputError, match="no active contact on hemisphere 0"):
+        with pytest.raises(AxonInputError, match="hemisphere 0: no active contact"):
             read_leaddbs_config(tmp_path / "params.mat", str(tmp_path), 0)
 
     def test_amplitudes_and_contacts_mismatch(self, tmp_path):
@@ -476,9 +473,50 @@ class TestReadLeadDBSConfig:
         with pytest.raises(AxonInputError, match="struct 'settings' is missing"):
             read_leaddbs_config(tmp_path / "params.mat", str(tmp_path), 0)
 
-    def test_not_v73(self, tmp_path):
-        scipy.io.savemat(tmp_path / "params.mat", {"settings": {"connectome": "a"}})
-        with pytest.raises(AxonInputError, match=r"not a MATLAB v7\.3 file"):
+    def test_v5_file(self, tmp_path):
+        """Older MAT-files give the same settings as MATLAB v7.3 files."""
+        names = ["DRTT", "BA6"]
+        write_leaddbs_parameters(
+            tmp_path / "v73.mat",
+            "Multi-Tract: Test",
+            names,
+            axon_lengths=[10.0, 15.0],
+            fiber_diameters=[3.0, 2.0],
+        )
+        cells = {
+            "names": np.empty(2, dtype=object),
+            "contacts": np.empty(2, dtype=object),
+        }
+        cells["names"][:] = names
+        cells["contacts"][0], cells["contacts"][1] = CONTACTS, -CONTACTS
+        scipy.io.savemat(
+            tmp_path / "v5.mat",
+            {
+                "settings": {
+                    "neuronModel": "McNeal1976",
+                    "connectome": "Multi-Tract: Test",
+                    "connectomeTractNames": cells["names"],
+                    "stimSetMode": 0,
+                    "Phi_vector": PHI_VECTOR,
+                    "contactLocation": cells["contacts"],
+                    "axonLength": np.array([[10.0], [15.0]]),
+                    "fiberDiameter": np.array([[3.0], [2.0]]),
+                }
+            },
+        )
+
+        for hemis_idx in (0, 1):
+            v5 = read_leaddbs_config(tmp_path / "v5.mat", str(tmp_path), hemis_idx)
+            v73 = read_leaddbs_config(tmp_path / "v73.mat", str(tmp_path), hemis_idx)
+            assert v5.pathways == v73.pathways
+            assert v5.fiber_files == v73.fiber_files
+            np.testing.assert_array_equal(
+                v5.centering_coordinates, v73.centering_coordinates
+            )
+
+    def test_not_a_mat_file(self, tmp_path):
+        (tmp_path / "params.mat").write_text("settings")
+        with pytest.raises(AxonInputError, match="cannot be read as MAT-file"):
             read_leaddbs_config(tmp_path / "params.mat", str(tmp_path), 0)
 
     def test_file_not_found(self, tmp_path):

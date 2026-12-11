@@ -14,7 +14,6 @@ import h5py
 import neuron
 import numpy as np
 
-from .allocated_axons import pathway_index
 from .axon_models import AxonMorphologyMcNeal1976, AxonMorphologyMRG2002
 from .fibers import AxonInputError
 from .utilities import (
@@ -238,11 +237,21 @@ class NeuronSimulator(ABC):
     def _pathway_index(self, pathway_name: str, position: int, pathway_group) -> int:
         """Index of a pathway of the time-domain solution in the parameters.
 
-        Pathways are matched by name (see
-        :func:`~ossdbs.axon_processing.allocated_axons.pathway_index`), and the
-        number of axons has to agree.
+        Pathways are matched by name (``pathway_names``). Parameter files
+        without names are matched by the position among the HDF5 groups,
+        which are listed alphabetically. The number of axons has to agree.
         """
-        idx = pathway_index(self._pathways_dict, pathway_name, position)
+        names = self._pathways_dict.get("pathway_names")
+        if names is None:
+            idx = position
+        elif pathway_name in names:
+            idx = names.index(pathway_name)
+        else:
+            raise AxonInputError(
+                f"Pathway '{pathway_name}' is not in the parameter file, which "
+                f"describes {names}. Were the axons allocated again after the "
+                "simulation?"
+            )
         n_axons = len(pathway_group["Status"])
         if n_axons != self.get_N_seeded_neurons(idx):
             raise AxonInputError(

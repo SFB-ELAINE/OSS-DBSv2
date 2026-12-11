@@ -290,7 +290,7 @@ Lead-DBS settings
 ^^^^^^^^^^^^^^^^^
 
 Lead-DBS writes ``oss-dbs_parameters.mat`` (MATLAB v7.3) into the
-stimulation folder. Other MAT-file versions are rejected. The following
+stimulation folder. Older MAT-file versions are read as well. The following
 fields of the struct ``settings`` are read:
 
 ``neuronModel``

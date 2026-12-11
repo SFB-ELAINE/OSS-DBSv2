@@ -25,11 +25,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import h5py
 import numpy as np
 
 from .axon_default_MRG2002 import MRG2002_FIBER_DIAMETERS
-from .fibers import AxonInputError
+from .fibers import AxonInputError, load_mat_file
 
 _logger = logging.getLogger(__name__)
 
@@ -81,6 +80,27 @@ class PathwaySettings:
     axon_diameter: float
     axon_length: float
 
+    def __post_init__(self) -> None:
+        """Validate the name and convert the numbers to float."""
+        if not isinstance(self.name, str) or not self.name or "/" in self.name:
+            raise AxonInputError(
+                "Pathway names must be non-empty strings without '/', "
+                f"got {self.name!r}."
+            )
+        for field in ("axon_diameter", "axon_length"):
+            value = getattr(self, field)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, numbers.Real)
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise AxonInputError(
+                    f"The {field.replace('_', ' ')} of pathway '{self.name}' must be "
+                    f"a positive number, got {value!r}."
+                )
+            setattr(self, field, float(value))
+
 
 @dataclass
 class AxonAllocationConfig:
@@ -120,41 +140,20 @@ class AxonAllocationConfig:
     connectome_name: str = "MyTracts"
 
     def __post_init__(self) -> None:
-        """Validate all fields."""
-        self._validate_axon_model()
-        self._validate_pathways()
-        self._validate_fiber_files()
-        self._validate_centering_coordinates()
-        self._validate_output_file()
-        if not isinstance(self.connectome_name, str):
-            raise AxonInputError(
-                f"connectome_name must be a string, got {self.connectome_name!r}."
-            )
-
-    @property
-    def output_directory(self) -> str:
-        """Folder of the output file, where the parameter file is written."""
-        return os.path.dirname(self.output_file) or "."
-
-    def _validate_axon_model(self) -> None:
+        """Validate all fields (pathways validate themselves)."""
         if self.axon_model not in AXON_MODELS:
             raise AxonInputError(
                 f"The NEURON model is not valid, use one of {list(AXON_MODELS)}, "
                 f"got {self.axon_model!r}."
             )
 
-    def _validate_pathways(self) -> None:
-        if not self.pathways:
-            raise AxonInputError("At least one pathway is required.")
         names = [pathway.name for pathway in self.pathways]
+        if not names or len(set(names)) < len(names):
+            raise AxonInputError(
+                f"At least one pathway is required, and pathway names must be "
+                f"unique, got {names}."
+            )
         for pathway in self.pathways:
-            _check_pathway_name(pathway.name)
-            pathway.axon_diameter = _positive_number(
-                pathway.axon_diameter, f"axon diameter of pathway '{pathway.name}'"
-            )
-            pathway.axon_length = _positive_number(
-                pathway.axon_length, f"axon length of pathway '{pathway.name}'"
-            )
             if "MRG2002" in self.axon_model and not any(
                 math.isclose(pathway.axon_diameter, d) for d in MRG2002_FIBER_DIAMETERS
             ):
@@ -163,51 +162,46 @@ class AxonAllocationConfig:
                     f"'{pathway.name}' is not available for {self.axon_model}. "
                     f"Available diameters: {list(MRG2002_FIBER_DIAMETERS)} um."
                 )
-        duplicates = sorted({name for name in names if names.count(name) > 1})
-        if duplicates:
-            raise AxonInputError(f"Pathway names must be unique, got {duplicates}.")
 
-    def _validate_fiber_files(self) -> None:
         files = self.fiber_files
-        if not files or not all(isinstance(f, str) and f for f in files):
+        if (
+            not files
+            or not all(isinstance(f, str) and f for f in files)
+            or len(files) not in (1, len(names))
+        ):
             raise AxonInputError(
-                f"Fiber files must be a non-empty list of paths, got {files!r}."
-            )
-        if len(files) not in (1, len(self.pathways)):
-            raise AxonInputError(
-                f"Got {len(files)} fiber files for {len(self.pathways)} "
-                f"pathway(s) {[p.name for p in self.pathways]}. "
-                "Provide either one file for all pathways or one file per pathway."
+                f"Fiber files: provide either one file for all pathways or one "
+                f"file per pathway, got {files!r} for pathway(s) {names}."
             )
         self.fiber_files = list(files)
 
-    def _validate_centering_coordinates(self) -> None:
         try:
             coordinates = np.asarray(self.centering_coordinates, dtype=float)
-        except (TypeError, ValueError) as err:
+        except (TypeError, ValueError):
+            coordinates = np.empty(0)
+        if (
+            coordinates.ndim != 2
+            or coordinates.shape[0] == 0
+            or coordinates.shape[1] != 3
+            or not np.all(np.isfinite(coordinates))
+        ):
             raise AxonInputError(
-                "Centering coordinates must be a list of [x, y, z] points."
-            ) from err
-        if coordinates.ndim != 2 or coordinates.shape[1] != 3:
-            raise AxonInputError(
-                "Centering coordinates must be a list of [x, y, z] points, "
-                f"got shape {coordinates.shape}."
+                "Centering coordinates must be a non-empty list of finite "
+                f"[x, y, z] points, got {self.centering_coordinates!r}."
             )
-        if coordinates.shape[0] == 0:
-            raise AxonInputError(
-                "At least one centering coordinate is required to place the axons."
-            )
-        if not np.all(np.isfinite(coordinates)):
-            raise AxonInputError("Centering coordinates must be finite numbers.")
         self.centering_coordinates = coordinates
 
-    def _validate_output_file(self) -> None:
         if not isinstance(self.output_file, str) or not self.output_file:
             raise AxonInputError(
                 f"The output file must be a path, got {self.output_file!r}."
             )
         if not self.output_file.endswith(".h5"):
-            self.output_file = self.output_file + ".h5"
+            self.output_file += ".h5"
+
+    @property
+    def output_directory(self) -> str:
+        """Folder of the output file, where the parameter file is written."""
+        return os.path.dirname(self.output_file) or "."
 
 
 def read_allocation_config(
@@ -350,11 +344,11 @@ def read_leaddbs_config(
 ) -> AxonAllocationConfig:
     """Read allocation settings from ``oss-dbs_parameters.mat`` of Lead-DBS.
 
-    Lead-DBS writes the file (MATLAB v7.3) into the stimulation folder.
-    The fibers are expected where Lead-DBS stores the pre-filtered
-    connectome, ``<stim_dir>/<connectome folder>/data<hemisphere>.mat``,
-    and the axons are written to
-    ``<stim_dir>/OSS_sim_files_<rh|lh>/Allocated_axons.h5``.
+    Lead-DBS writes the file into the stimulation folder. All MAT-file
+    versions are read. The fibers are expected where Lead-DBS stores the
+    pre-filtered connectome,
+    ``<stim_dir>/<connectome folder>/data<hemisphere>.mat``, and the axons
+    are written to ``<stim_dir>/OSS_sim_files_<rh|lh>/Allocated_axons.h5``.
 
     Parameters
     ----------
@@ -374,8 +368,8 @@ def read_leaddbs_config(
     FileNotFoundError
         If the file or a StimSets protocol file does not exist.
     AxonInputError
-        If the file is not a MATLAB v7.3 file, a field is missing or the
-        settings are invalid. The message names the file and the field.
+        If the file is not a MAT-file, a field is missing or the settings
+        are invalid. The message names the file and the field.
 
     Notes
     -----
@@ -397,72 +391,66 @@ def read_leaddbs_config(
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Settings file not found: {path}")
-    if not h5py.is_hdf5(path):
-        raise AxonInputError(
-            f"{path}: not a MATLAB v7.3 file. Save it with "
-            "save(oss-dbs_parameters_path, 'settings', '-v7.3')."
-        )
+    settings = load_mat_file(path).get("settings")
+    if not isinstance(settings, dict):
+        raise AxonInputError(f"{path}: struct 'settings' is missing.")
+
+    def field(name):
+        if name not in settings:
+            raise AxonInputError(f"{path}: field 'settings.{name}' is missing.")
+        return settings[name]
+
     hemis_idx = int(hemis_idx)
     sim_folder = "OSS_sim_files_rh" if hemis_idx == 0 else "OSS_sim_files_lh"
 
-    with h5py.File(path, "r") as file:
-        if "settings" not in file:
-            raise AxonInputError(f"{path}: struct 'settings' is missing.")
-        settings = _MatlabStruct(file, file["settings"], path)
+    # connectome name within Lead-DBS (e.g. 'Multi-Tract: PetersenLUIC')
+    connectome_name = field("connectome")
+    if connectome_name.startswith(MULTI_TRACT_PREFIX):
+        # Lead-DBS assembles the pre-filtered pathways in one file per
+        # hemisphere, in a folder named as the connectome without the
+        # prefix. The name may contain spaces (see ea_prepare_fibers.m).
+        connectome_folder = connectome_name.removeprefix(MULTI_TRACT_PREFIX)
+        names = list(field("connectomeTractNames"))
+    else:
+        connectome_folder = connectome_name
+        names = ["default"]
 
-        if "neuronModel" in settings:
-            axon_model = settings.string("neuronModel")
-        else:
-            _logger.debug("Use McNeal1976 model by default")
-            axon_model = "McNeal1976"
-
-        # connectome name within Lead-DBS (e.g. 'Multi-Tract: PetersenLUIC')
-        connectome_name = settings.string("connectome")
-        if connectome_name.startswith(MULTI_TRACT_PREFIX):
-            # Lead-DBS assembles the pre-filtered pathways in one file per
-            # hemisphere, in a folder named as the connectome without the
-            # prefix. The name may contain spaces (see ea_prepare_fibers.m).
-            connectome_folder = connectome_name.removeprefix(MULTI_TRACT_PREFIX)
-            names = settings.strings("connectomeTractNames")
-        else:
-            connectome_folder = connectome_name
-            names = ["default"]
-        fiber_file = os.path.join(
-            stim_dir, connectome_folder, f"data{hemis_idx + 1}.mat"
+    lengths = np.ravel(field("axonLength"))
+    diameters = np.ravel(field("fiberDiameter"))
+    if not len(names) == len(diameters) == len(lengths):
+        raise AxonInputError(
+            f"{path}: got {len(names)} pathway(s) {names}, "
+            f"{len(diameters)} value(s) in 'fiberDiameter' and "
+            f"{len(lengths)} value(s) in 'axonLength'. "
+            "One diameter and one length per pathway are required."
         )
 
-        lengths = settings.numbers("axonLength")
-        diameters = settings.numbers("fiberDiameter")
-        if not len(names) == len(diameters) == len(lengths):
-            raise AxonInputError(
-                f"{path}: got {len(names)} pathway(s) {names}, "
-                f"{len(diameters)} value(s) in 'fiberDiameter' and "
-                f"{len(lengths)} value(s) in 'axonLength'. "
-                "One diameter and one length per pathway are required."
-            )
-
-        contacts = settings.cell_array("contactLocation", hemis_idx)
-        if bool(settings.numbers("stimSetMode")[0]):
-            _logger.info("Use stimSets")
-            protocol_file = os.path.join(
-                stim_dir, sim_folder, f"Current_protocols_{hemis_idx}.csv"
-            )
-            amplitudes = _read_stim_protocols(protocol_file)
-        else:
-            phi_vector = settings.array("Phi_vector")
-            amplitudes = phi_vector[hemis_idx : hemis_idx + 1, :]
-    active_contacts = _active_contacts(amplitudes, contacts, path, hemis_idx)
+    # amplitudes: protocols x contacts, NaN marks unused contacts
+    if np.ravel(field("stimSetMode"))[0]:
+        _logger.info("Use stimSets")
+        protocol_file = os.path.join(
+            stim_dir, sim_folder, f"Current_protocols_{hemis_idx}.csv"
+        )
+        amplitudes = _read_stim_protocols(protocol_file)
+    else:
+        amplitudes = np.asarray(field("Phi_vector"), dtype=float)[[hemis_idx]]
+    contacts = np.asarray(field("contactLocation")[hemis_idx], dtype=float)
+    active_contacts = _active_contacts(
+        amplitudes, contacts, f"{path}: hemisphere {hemis_idx}"
+    )
 
     try:
         return AxonAllocationConfig(
-            fiber_files=[fiber_file],
+            fiber_files=[
+                os.path.join(stim_dir, connectome_folder, f"data{hemis_idx + 1}.mat")
+            ],
             pathways=[
                 PathwaySettings(name, diameter, length)
                 for name, diameter, length in zip(
                     names, diameters, lengths, strict=True
                 )
             ],
-            axon_model=axon_model,
+            axon_model=settings.get("neuronModel", "McNeal1976"),
             centering_coordinates=active_contacts,
             output_file=os.path.join(stim_dir, sim_folder, "Allocated_axons.h5"),
             connectome_name=connectome_name,
@@ -472,31 +460,22 @@ def read_leaddbs_config(
 
 
 def _active_contacts(
-    amplitudes: np.ndarray, contacts: np.ndarray, path: Path, hemis_idx: int
+    amplitudes: np.ndarray, contacts: np.ndarray, source: str
 ) -> np.ndarray:
-    """Coordinates of the contacts with a non-zero amplitude in any protocol.
+    """Contacts with an amplitude that is neither zero nor NaN in any protocol.
 
-    Parameters
-    ----------
-    amplitudes : numpy.ndarray
-        Amplitudes, protocols x contacts. NaN marks unused contacts.
-    contacts : numpy.ndarray
-        Contact coordinates, contacts x 3.
-    path : pathlib.Path
-        Settings file, for error messages.
-    hemis_idx : int
-        Hemisphere, for error messages.
+    ``amplitudes`` holds one row per protocol and one column per contact,
+    ``contacts`` one row of coordinates per contact.
     """
     if amplitudes.shape[1] != contacts.shape[0]:
         raise AxonInputError(
-            f"{path}: got stimulation amplitudes for {amplitudes.shape[1]} "
+            f"{source}: got stimulation amplitudes for {amplitudes.shape[1]} "
             f"contacts, but {contacts.shape[0]} contact locations."
         )
     active = np.any(~np.isnan(amplitudes) & ~np.isclose(amplitudes, 0.0), axis=0)
     if not np.any(active):
         raise AxonInputError(
-            f"{path}: no active contact on hemisphere {hemis_idx}, "
-            "so there is no point to center the axons on."
+            f"{source}: no active contact, so there is no point to center the axons on."
         )
     return contacts[active]
 
@@ -512,86 +491,6 @@ def _read_stim_protocols(protocol_file: str) -> np.ndarray:
     if protocols.size == 0:
         raise AxonInputError(f"{protocol_file}: no stimulation protocols found.")
     return np.array([list(protocol) for protocol in protocols], dtype=float)
-
-
-class _MatlabStruct:
-    """Access fields of a struct in a MATLAB v7.3 file with clear errors."""
-
-    def __init__(self, file: h5py.File, group: h5py.Group, path: Path):
-        self._file = file
-        self._group = group
-        self._path = path
-
-    def __contains__(self, field: str) -> bool:
-        return field in self._group
-
-    def _dataset(self, field: str) -> h5py.Dataset:
-        if field not in self._group:
-            raise AxonInputError(f"{self._path}: field 'settings.{field}' is missing.")
-        return self._group[field]
-
-    def array(self, field: str) -> np.ndarray:
-        """Numeric array in MATLAB orientation (rows, columns)."""
-        dataset = self._dataset(field)
-        if dataset.attrs.get("MATLAB_empty", 0):
-            return np.empty((0, 0))
-        data = np.asarray(dataset[()])
-        if data.dtype.kind not in "iuf":
-            raise AxonInputError(
-                f"{self._path}: field 'settings.{field}' must be numeric."
-            )
-        return data.T
-
-    def numbers(self, field: str) -> list[float]:
-        """Numeric array as flat list."""
-        return [float(value) for value in self.array(field).ravel()]
-
-    def string(self, field: str) -> str:
-        """Character array."""
-        return _decode_matlab_string(self._dataset(field)[()])
-
-    def strings(self, field: str) -> list[str]:
-        """Cell array of character arrays."""
-        dataset = self._dataset(field)
-        if dataset.attrs.get("MATLAB_empty", 0):
-            return []
-        return [
-            _decode_matlab_string(self._file[ref][()])
-            for ref in np.asarray(dataset[()]).ravel()
-        ]
-
-    def cell_array(self, field: str, index: int) -> np.ndarray:
-        """Numeric array stored at position index of a cell array."""
-        refs = np.asarray(self._dataset(field)[()]).ravel()
-        if index >= len(refs):
-            raise AxonInputError(
-                f"{self._path}: field 'settings.{field}' has no entry {index + 1}."
-            )
-        dataset = self._file[refs[index]]
-        if dataset.attrs.get("MATLAB_empty", 0):
-            return np.empty((0, 3))
-        return np.asarray(dataset[()], dtype=float).T
-
-
-def _decode_matlab_string(array: np.ndarray) -> str:
-    """Decode a MATLAB character array (stored as character codes)."""
-    return "".join(chr(int(code)) for code in np.asarray(array).T.ravel())
-
-
-def _check_pathway_name(name) -> None:
-    if not isinstance(name, str) or not name or "/" in name:
-        raise AxonInputError(
-            f"Pathway names must be non-empty strings without '/', got {name!r}."
-        )
-
-
-def _positive_number(value, description: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise AxonInputError(f"The {description} must be a number, got {value!r}.")
-    value = float(value)
-    if not math.isfinite(value) or value <= 0:
-        raise AxonInputError(f"The {description} must be positive, got {value}.")
-    return value
 
 
 def _list_of(settings: dict, key: str, item_type, path: Path) -> list:

@@ -112,36 +112,6 @@ def read_axon_parameters(path: str | Path) -> dict:
     return parameters
 
 
-def pathway_index(parameters: dict, pathway_name: str, position: int) -> int:
-    """Index of a pathway in the per-pathway lists of the parameter file.
-
-    Parameters
-    ----------
-    parameters : dict
-        Parameters from :func:`read_axon_parameters`.
-    pathway_name : str
-        Name of the pathway (HDF5 group).
-    position : int
-        Position of the pathway among the HDF5 groups. Only used for
-        parameter files without ``pathway_names``.
-
-    Raises
-    ------
-    AxonInputError
-        If the pathway is not in the parameter file.
-    """
-    names = parameters.get("pathway_names")
-    if names is None:
-        return position
-    if pathway_name not in names:
-        raise AxonInputError(
-            f"Pathway '{pathway_name}' is not in the parameter file, which "
-            f"describes {names}. Were the axons allocated again after the "
-            "simulation?"
-        )
-    return names.index(pathway_name)
-
-
 def _validate(parameters, path) -> None:
     if not isinstance(parameters, dict):
         raise AxonInputError(f"{path}: the file must contain a JSON object.")
@@ -169,15 +139,15 @@ def _validate(parameters, path) -> None:
         )
     for key in _PER_PATHWAY_KEYS:
         integers = key != "axon_diams"
-        if not all(_is_valid_number(value, integers) for value in parameters[key]):
+        if not all(
+            isinstance(value, numbers.Real)
+            and not isinstance(value, bool)
+            and value >= 0
+            and (not integers or value == int(value))
+            for value in parameters[key]
+        ):
             kind = "integers" if integers else "numbers"
             raise AxonInputError(
                 f"{path}: '{key}' must contain non-negative {kind}, "
                 f"got {parameters[key]}."
             )
-
-
-def _is_valid_number(value, integer: bool) -> bool:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        return False
-    return value >= 0 and (not integer or value == int(value))

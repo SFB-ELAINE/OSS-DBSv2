@@ -572,30 +572,6 @@ class AxonModels:
             ax_morph_model = AxonMorphologyMcNeal1976()
         return ax_morph_model
 
-    def _read_fiber_bundles(self) -> list[FiberBundle]:
-        """Read the fibers of all pathways, in the order of projection_names.
-
-        Either one file holds all pathways (a single pathway, or one struct
-        per pathway as in Lead-DBS Multi-Tract connectomes), or there is one
-        file per pathway. See
-        :func:`~ossdbs.axon_processing.fibers.read_leaddbs_fibers` for the format.
-
-        Raises
-        ------
-        AxonInputError
-            If a fiber file is invalid.
-        """
-        if len(self.pathway_mat_file) == 1:
-            return read_leaddbs_fibers(
-                self.pathway_mat_file[0], names=self.projection_names
-            )
-        return [
-            read_leaddbs_fibers(pathway_file, names=[name])[0]
-            for pathway_file, name in zip(
-                self.pathway_mat_file, self.projection_names, strict=True
-            )
-        ]
-
     def convert_fibers_to_axons(self):
         """Seed axons on the fibers of all pathways.
 
@@ -610,7 +586,19 @@ class AxonModels:
             If the input is inconsistent or a fiber file is invalid.
             Nothing is written in this case.
         """
-        bundles = self._read_fiber_bundles()
+        # one file for all pathways (one struct per pathway, as for Lead-DBS
+        # Multi-Tract connectomes) or one file per pathway
+        if len(self.pathway_mat_file) == 1:
+            bundles = read_leaddbs_fibers(
+                self.pathway_mat_file[0], names=self.projection_names
+            )
+        else:
+            bundles = [
+                read_leaddbs_fibers(pathway_file, names=[name])[0]
+                for pathway_file, name in zip(
+                    self.pathway_mat_file, self.projection_names, strict=True
+                )
+            ]
         axon_morphology = self._select_axon_morphology_model()
 
         # description of the pathways with axons, for the parameter file

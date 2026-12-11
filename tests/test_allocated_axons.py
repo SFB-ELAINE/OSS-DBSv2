@@ -8,7 +8,6 @@ import pytest
 pytest.importorskip("neuron")
 
 from ossdbs.axon_processing.allocated_axons import (
-    pathway_index,
     read_axon_parameters,
     write_axon_parameters,
 )
@@ -125,16 +124,4 @@ def test_file_without_names_warns(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         parameters = read_axon_parameters(path)
     assert "matched by position" in caplog.text
-    # matched by position
-    assert pathway_index(parameters, "BA6", 0) == 0
-
-
-def test_pathway_index_by_name():
-    # HDF5 lists groups alphabetically: BA6 comes first
-    assert pathway_index(_parameters(), "BA6", 0) == 1
-    assert pathway_index(_parameters(), "DRTT", 1) == 0
-
-
-def test_pathway_index_unknown_name():
-    with pytest.raises(AxonInputError, match="Pathway 'SMA' is not in"):
-        pathway_index(_parameters(), "SMA", 0)
+    assert "pathway_names" not in parameters
