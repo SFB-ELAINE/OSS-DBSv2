@@ -1,8 +1,6 @@
 """Tests for leaddbsinterface module."""
 
 import json
-import sys
-from unittest.mock import MagicMock
 
 import h5py
 import numpy as np
@@ -13,21 +11,7 @@ from leaddbsinterface.default_settings import (
     load_default_for_lead,
     update_default_dict,
 )
-
-# Mock heavy dependencies before importing leaddbsinterface.lead_settings
-# These are CAD/FEM libraries not needed for testing the interface
-# Note: Using unittest.mock.MagicMock here since this is module-level
-# (before mocker fixture is available)
-mock_ngsolve = MagicMock()
-mock_netgen = MagicMock()
-
-sys.modules["ngsolve"] = mock_ngsolve
-sys.modules["netgen"] = mock_netgen
-sys.modules["netgen.occ"] = MagicMock()
-sys.modules["netgen.meshing"] = MagicMock()
-sys.modules["netgen.csg"] = MagicMock()
-
-from leaddbsinterface.lead_settings import LeadSettings  # noqa: E402
+from leaddbsinterface.lead_settings import LeadSettings
 
 
 class TestDefaultSettings:
