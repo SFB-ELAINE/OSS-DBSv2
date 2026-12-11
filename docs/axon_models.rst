@@ -35,6 +35,142 @@ When to use this part of the toolbox
 - treat it as a separate workflow layer that builds on a correct and stable
   volume conductor setup
 
+Fiber input files
+-----------------
+
+Axons are placed on fibers (streamlines), for example from a normative or
+patient-specific connectome. Each fiber yields at most one axon. The axon
+is centered on the point of the fiber closest to the active contacts (or to
+the centering coordinates given in a custom description file) and shifted
+along the fiber where it would otherwise extend beyond one of its ends.
+Fibers shorter than the axon are skipped.
+
+Fiber files use the Lead-DBS format. They are MAT-files, either MATLAB v7.3
+(HDF5-based) or older MAT-files (v5/v7), as written by MATLAB or by
+:func:`scipy.io.savemat`.
+
+When pathway activation is run from Lead-DBS, these files are created
+automatically. Lead-DBS filters the connectome, keeping the fibers close to
+the active contacts, and saves them as ``data1.mat`` (right hemisphere) and
+``data2.mat`` (left hemisphere) in ``<stimulation folder>/<connectome name>/``.
+The format below matters if you prepare fibers yourself.
+
+Single pathway
+^^^^^^^^^^^^^^
+
+A file with a single pathway contains the following variables:
+
+``fibers`` (required)
+   Array of size ``n_points x 4`` or ``n_points x 5``. Columns 1--3 are the
+   x, y and z coordinates in mm. Column 4 is the fiber id. The optional
+   column 5 holds the fiber id in the original connectome; it is written by
+   Lead-DBS and ignored by OSS-DBS. The points of one fiber are stored in
+   consecutive rows.
+
+``idx`` (required)
+   Vector with one entry per fiber: the number of points of that fiber, in
+   the order in which the fibers are stored. Its sum must equal
+   ``n_points``. Row and column vectors are accepted.
+
+``origNum`` (optional)
+   Number of fibers before any pre-filtering, for example in the full
+   connectome. It is the reference for the percentage of activated fibers.
+   If it is missing, the number of fibers in the file is used and a warning
+   is logged.
+
+``voxmm`` (optional)
+   Character array. If present, it must be ``'mm'``. Files with voxel
+   coordinates (``'vox'``) are rejected.
+
+The following rules apply:
+
+- Fibers are separated by ``idx``, as in Lead-DBS. Files without ``idx`` are
+  rejected.
+- Every fiber needs at least two points, and all coordinates must be
+  finite.
+- The fiber id (column 4) must be the same for all points of a fiber, and
+  ids must be unique within a pathway. They need not be consecutive. The
+  ids are stored with the allocated axons and returned with the results;
+  Lead-DBS uses them to map the activation back onto its fibers.
+- The coordinates must be given in mm in the coordinate system of the
+  images used for the volume conductor model, that is in template space
+  (e.g. MNI) for template-space simulations and in the patient's anchor
+  space for native-space simulations. This cannot be verified from the
+  fiber file. Fibers in the wrong space usually end up outside the model
+  domain.
+
+Multiple pathways
+^^^^^^^^^^^^^^^^^
+
+A file can hold several pathways. It then contains one struct per pathway,
+and each struct has the fields described above. The struct names are used as
+pathway names and must not contain ``/``. Lead-DBS writes this layout for
+Multi-Tract connectomes.
+
+A pathway without fibers is valid if both ``fibers`` and ``idx`` are empty.
+Lead-DBS writes such pathways when a tract does not pass close to the active
+contacts. No axons are placed on them.
+
+Creating fiber files
+^^^^^^^^^^^^^^^^^^^^
+
+In MATLAB, a single pathway with two fibers is saved as follows:
+
+.. code-block:: matlab
+
+   streamlines = {[0 0 0; 0 0.5 1; 0 1 2], [1 0 0; 1 0 1.5]};  % in mm
+   idx = cellfun(@(s) size(s, 1), streamlines)';
+   ids = repelem((1:numel(streamlines))', idx);
+   fibers = [vertcat(streamlines{:}), ids];
+   origNum = numel(streamlines);
+   voxmm = 'mm';
+   save('my_tract.mat', 'fibers', 'idx', 'origNum', 'voxmm', '-v7.3');
+
+For several pathways, put the fields in one struct per pathway and save the
+structs as variables:
+
+.. code-block:: matlab
+
+   tracts.DRTT = struct('fibers', fibers, 'idx', idx, 'origNum', origNum);
+   save('my_tracts.mat', '-struct', 'tracts', '-v7.3');
+
+In Python, use :func:`scipy.io.savemat`. Dictionaries are saved as structs,
+so several pathways are saved by passing one dictionary per pathway:
+
+.. code-block:: python
+
+   import numpy as np
+   from scipy.io import savemat
+
+   streamlines = [
+       np.array([[0.0, 0.0, 0.0], [0.0, 0.5, 1.0], [0.0, 1.0, 2.0]]),  # in mm
+       np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 1.5]]),
+   ]
+   idx = np.array([len(s) for s in streamlines])
+   ids = np.repeat(np.arange(1, len(streamlines) + 1), idx)
+   fibers = np.column_stack([np.vstack(streamlines), ids])
+   savemat(
+       "my_tract.mat",
+       {"fibers": fibers, "idx": idx[:, None], "origNum": 2, "voxmm": "mm"},
+   )
+
+Prefer :func:`scipy.io.savemat` over writing HDF5 files with ``h5py``. MATLAB
+v7.3 files store arrays in column-major order, so a file written with
+``h5py`` must contain the transposed arrays (``fibers`` with shape
+``(4, n_points)`` or ``(5, n_points)``). Files that seem to be stored in the
+wrong orientation are rejected with a corresponding message.
+
+To check a file, read it with
+:func:`ossdbs.axon_processing.fibers.read_leaddbs_fibers`. It raises :class:`~ossdbs.axon_processing.fibers.AxonInputError` with the
+file, the pathway and the field if the content does not follow the format:
+
+.. code-block:: python
+
+   from ossdbs.axon_processing.fibers import read_leaddbs_fibers
+
+   for bundle in read_leaddbs_fibers("my_tract.mat"):
+       print(bundle.name, bundle.n_streamlines, bundle.orig_count)
+
 Related pages
 -------------
 
@@ -46,6 +182,12 @@ Related pages
 API reference
 -------------
 
+Fiber input
+^^^^^^^^^^^
+
+.. automodule:: ossdbs.axon_processing.fibers
+    :members:
+    :show-inheritance:
 
 Axon models
 ^^^^^^^^^^^
