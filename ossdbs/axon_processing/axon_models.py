@@ -10,11 +10,10 @@ from abc import ABC, abstractmethod
 
 import h5py
 import numpy as np
-import scipy
 
 from .axon_default_MRG2002 import get_axon_parameters_template
+from .fibers import AxonInputError, FiberBundle, read_leaddbs_fibers
 from .utilities import (
-    convert_fibers_to_streamlines,
     normalized,
     place_axons_on_streamlines,
     resample_fibers_to_Ranviers,
@@ -500,8 +499,10 @@ class AxonModels:
             full path to oss-dbs_parameters.mat or a .json file
             that contains the following parameters:
                 pathway_mat_file: list
-                    full paths to pathways files
-                    in lead-dbs format (could be just one)
+                    full paths to fiber files in the Lead-DBS format,
+                    either one file for all pathways or one file per
+                    pathway (see
+                    :func:`~ossdbs.axon_processing.fibers.read_leaddbs_fibers`)
                 axon_diams_all: list
                     diameters in micrometers for all
                     provided fibers, one per pathway
@@ -515,7 +516,9 @@ class AxonModels:
                 combined_h5_file: str
                     full path to the file where axons are stored
                 projection_names: list of str, optional
-                    Names
+                    pathway names, one per pathway. For a file with one
+                    struct per pathway, the names of the structs to read.
+                    Defaults to the file names without extension.
                 connectome_name: str, optional
                     Connectome name
 
@@ -780,68 +783,94 @@ class AxonModels:
             ax_morph_model = AxonMorphologyMcNeal1976()
         return ax_morph_model
 
-    def _get_local_axons_fibers(self, i: int, axon_morphology: AxonMorphology):
-        """Get local information."""
-        # multiple .mat files (manual input)
-        if len(self.pathway_mat_file) > 1:
-            return self._deploy_axons_fibers(
-                self.pathway_mat_file[i],
-                self.projection_names[i],
-                axon_morphology,
-                False,
+    def _read_fiber_bundles(self) -> list[FiberBundle]:
+        """Read the fibers of all pathways, in the order of projection_names.
+
+        Either one file holds all pathways (a single pathway, or one struct
+        per pathway as in Lead-DBS Multi-Tract connectomes), or there is one
+        file per pathway. See
+        :func:`~ossdbs.axon_processing.fibers.read_leaddbs_fibers` for the format.
+
+        Raises
+        ------
+        AxonInputError
+            If the number of files, pathway names, axon diameters and axon
+            lengths do not match, or if a fiber file is invalid.
+        """
+        n_pathways = len(self.projection_names)
+        if len(self.axon_diams_all) != n_pathways or (
+            len(self.axon_lengths_all) != n_pathways
+        ):
+            raise AxonInputError(
+                f"Got {n_pathways} pathway(s) {self.projection_names}, "
+                f"{len(self.axon_diams_all)} axon diameter(s) and "
+                f"{len(self.axon_lengths_all)} axon length(s). "
+                "One diameter and one length per pathway are required."
             )
 
-        # multiple pathways in one .mat file (Lead-DBS dMRI_MultiTract connectome)
-        elif "Multi-Tract" in self.connectome_name:
-            return self._deploy_axons_fibers(
-                self.pathway_mat_file[0],
-                self.projection_names[i],
-                axon_morphology,
-                True,
+        if len(self.pathway_mat_file) == 1:
+            return read_leaddbs_fibers(
+                self.pathway_mat_file[0], names=self.projection_names
             )
 
-        # one .mat file without pathway differentiation (Lead-DBS dMRI connectome)
-        else:
-            return self._deploy_axons_fibers(
-                self.pathway_mat_file[0],
-                self.projection_names[i],
-                axon_morphology,
-                False,
+        if len(self.pathway_mat_file) != n_pathways:
+            raise AxonInputError(
+                f"Got {len(self.pathway_mat_file)} fiber files for "
+                f"{n_pathways} pathway(s) {self.projection_names}. "
+                "Provide either one file for all pathways or one file per pathway."
             )
+        return [
+            read_leaddbs_fibers(pathway_file, names=[name])[0]
+            for pathway_file, name in zip(
+                self.pathway_mat_file, self.projection_names, strict=True
+            )
+        ]
 
     def convert_fibers_to_axons(self):
-        """Seed axons iterating over all pathways."""
+        """Seed axons on the fibers of all pathways.
+
+        All fiber files are read and validated first. The allocated axons
+        are then written to ``combined_h5_file``, which is overwritten if
+        it exists, and their description to
+        ``Allocated_axons_parameters.json`` in the same folder.
+
+        Raises
+        ------
+        AxonInputError
+            If the input is inconsistent or a fiber file is invalid.
+            Nothing is written in this case.
+        """
+        bundles = self._read_fiber_bundles()
+
         # within a projection (pathway), number of nodes of Ranvier per axon is fixed
-        n_Ranvier_per_projection_all = np.zeros(
-            shape=len(self.axon_lengths_all), dtype=int
-        )
-        n_Neurons_all = np.zeros(shape=len(self.axon_lengths_all), dtype=int)
-        orig_n_Neurons_all = np.zeros(shape=len(self.axon_lengths_all), dtype=int)
+        n_Ranvier_per_projection_all = np.zeros(shape=len(bundles), dtype=int)
+        n_Neurons_all = np.zeros(shape=len(bundles), dtype=int)
+        orig_n_Neurons_all = np.zeros(shape=len(bundles), dtype=int)
 
         axon_morphology = self._select_axon_morphology_model()
 
-        # iterate over projections (fibers) and seed axons
-        for i in range(len(self.axon_diams_all)):
-            # various geometric parameters for a single axon
-            axon_morphology.update_axon_morphology(
-                self.axon_diams_all[i], self.axon_lengths_all[i]
-            )
+        if os.path.isfile(self.combined_h5_file):
+            _logger.info(f"Overwriting {self.combined_h5_file}")
+        with h5py.File(self.combined_h5_file, "w") as h5_file:
+            # iterate over projections (fibers) and seed axons
+            for i, bundle in enumerate(bundles):
+                # various geometric parameters for a single axon
+                axon_morphology.update_axon_morphology(
+                    self.axon_diams_all[i], self.axon_lengths_all[i]
+                )
 
-            (
-                n_Ranvier_per_projection,
-                n_Neurons,
-                orig_n_Neurons,
-            ) = self._get_local_axons_fibers(i, axon_morphology)
-            n_Ranvier_per_projection_all[i] = n_Ranvier_per_projection
-            n_Neurons_all[i] = n_Neurons
-            orig_n_Neurons_all[i] = orig_n_Neurons
+                (
+                    n_Ranvier_per_projection_all[i],
+                    n_Neurons_all[i],
+                    orig_n_Neurons_all[i],
+                ) = self._deploy_axons_fibers(bundle, axon_morphology, h5_file)
 
-            _logger.info(
-                f"{n_Neurons_all[i]} axons seeded for "
-                f"{self.projection_names[i]} with "
-                f"{n_Ranvier_per_projection_all[i]}"
-                " nodes of Ranvier"
-            )
+                _logger.info(
+                    f"{n_Neurons_all[i]} axons seeded for "
+                    f"{bundle.name} with "
+                    f"{n_Ranvier_per_projection_all[i]}"
+                    " nodes of Ranvier"
+                )
 
         # only add axon diameters for seeded axons
         self.axon_diams = []
@@ -893,89 +922,52 @@ class AxonModels:
 
     def _deploy_axons_fibers(
         self,
-        pathway_file: str,
-        projection_name: str,
+        bundle: FiberBundle,
         axon_morphology: AxonMorphology,
-        multiple_projections_per_file: bool = False,
+        h5_file: h5py.File,
     ):
-        """Convert streamlines (fibers) to axons and store in OSS-DBS supported format.
+        """Convert the fibers of one pathway to axons and store them.
 
         Parameters
         ----------
-        pathway_file: str
-            full path to .mat file containing fiber descriptions (Lead-DBS format)
-        projection_name: str
-            pathway name
+        bundle: FiberBundle
+            validated fibers of the pathway
         axon_morphology: AxonMorphology
             geometric description of a single axon
-        multiple_projections_per_file: bool, optional
-            flag if pathway_file contains multiple pathways
+        h5_file: h5py.File
+            open file in which the axons are stored
 
         Returns
         -------
         int
             number of nodes of Ranvier for axons in this pathway.
-            Returns 0 if failed to see (fiber is too short)
+            0 if the pathway has no fibers.
         int
             number of axons seeded for the pathway
-
-        TODO third output missing
+        int
+            number of fibers of the pathway before pre-filtering
+            (see :attr:`~ossdbs.axon_processing.fibers.FiberBundle.orig_count`)
 
         Notes
         -----
-        Pathways are stored as separate groups in the specified .h5 file.
-        Axons are stored in separate 2-D datasets.
-        For Paraview visualization, use axon_array_2D_<projection_name>
-        For Lead-DBS visualization, use <projection_name>_axons.mat
+        Each pathway is stored as a group named after the pathway, with one
+        2-D dataset ``axon<i>`` per axon. The attribute ``inx`` of a dataset
+        holds the id of the fiber the axon was placed on.
+        No group is created for a pathway without fibers.
 
         """
-        try:
-            file = h5py.File(pathway_file, mode="r")
-        except OSError:
-            _logger.warning("Fell back to MATLAB file")
-            file = scipy.io.loadmat(pathway_file)
-
-        if multiple_projections_per_file is False:
-            # fiber_array has 4 columns (x,y,z,fiber_index)
-            # rows - all points
-            fiber_array = file["fibers"][:]
-        else:
-            fiber_array = file[projection_name]["fibers"][:]
-
-        if fiber_array.ndim == 1:
+        if bundle.n_streamlines == 0:
             _logger.warning(
-                f"{projection_name}: Projection is empty"
-                " check settings for fibre diameter and axon length."
-                " No nodes were seeded."
+                f"{bundle.name}: pathway contains no fibers. No axons were seeded."
             )
             return 0, 0, 0
-        else:
-            # flip check
-            if fiber_array.shape[1] == 4 and fiber_array.shape[0] != 4:
-                fiber_array = fiber_array.T
-                idx_shape_inx = 0
-            else:
-                idx_shape_inx = 1
-
-            if multiple_projections_per_file is False:
-                if "origNum" in file:
-                    orig_N_fibers = int(file["origNum"][0][0])
-                else:
-                    orig_N_fibers = int(file["idx"][:].shape[idx_shape_inx])
-            else:
-                if "origNum" in file[projection_name]:
-                    orig_N_fibers = int(file[projection_name]["origNum"][0][0])
-                else:
-                    orig_N_fibers = int(
-                        file[projection_name]["idx"][:].shape[idx_shape_inx]
-                    )
-
-        # covert fiber table to nibabel streamlines
-        streamlines, inx_orig = convert_fibers_to_streamlines(fiber_array)
 
         # resample streamlines to nodes of Ranvier
         streamlines_resampled, _, inx_orig_resampled = resample_fibers_to_Ranviers(
-            streamlines, axon_morphology.node_step, axon_morphology.n_Ranvier, inx_orig
+            bundle.streamlines,
+            axon_morphology.node_step,
+            axon_morphology.n_Ranvier,
+            bundle.ids.tolist(),
         )
 
         # truncate streamlines to match selected axon length
@@ -999,10 +991,7 @@ class AxonModels:
         )
 
         # save axons as separate datasets within groups that correspond to pathways
-        # TODO Why is the h5py file opened in 'a' mode?
-        hf = h5py.File(self.combined_h5_file, "a")
-        # TODO this part fails if the file already existed.
-        g = hf.create_group(projection_name)
+        g = h5_file.create_group(bundle.name)
 
         # get local coordinates for internodal compartments
         local_comp_coords = axon_morphology.get_local_compartment_coords()
@@ -1048,6 +1037,4 @@ class AxonModels:
 
             glob_ind = glob_ind + axon_morphology.n_segments
 
-        hf.close()
-
-        return axon_morphology.n_Ranvier, len(streamlines_axons), orig_N_fibers
+        return axon_morphology.n_Ranvier, len(streamlines_axons), bundle.orig_count
