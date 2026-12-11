@@ -12,10 +12,10 @@ import h5py
 import numpy as np
 import scipy
 
+from .allocation import compartment_coordinates, seed_axon_nodes, split_fibers
 from .axon_default_MRG2002 import get_axon_parameters_template
 from .utilities import (
     convert_fibers_to_streamlines,
-    normalized,
     place_axons_on_streamlines,
     resample_fibers_to_Ranviers,
 )
@@ -891,6 +891,43 @@ class AxonModels:
         ) as save_as_dict:
             json.dump(axon_dict, save_as_dict)
 
+    def _seed_nodes(self, fiber_array: np.ndarray, axon_morphology: AxonMorphology):
+        """Seed nodes of Ranvier on all fibers of a pathway.
+
+        Returns
+        -------
+        np.ndarray
+            n_axons x n_Ranvier x 3 coordinates of the nodes of Ranvier
+        list
+            original indices of the seeded axons
+        """
+        split = split_fibers(fiber_array)
+        if split is not None:
+            xyz, offsets, inx_orig = split
+            return seed_axon_nodes(
+                xyz,
+                offsets,
+                inx_orig,
+                axon_morphology.node_step,
+                axon_morphology.n_Ranvier,
+                self.centering_coordinates,
+            )
+
+        # reference implementation, one streamline at a time
+        streamlines, inx_orig = convert_fibers_to_streamlines(fiber_array)
+        streamlines_resampled, _, inx_orig_resampled = resample_fibers_to_Ranviers(
+            streamlines, axon_morphology.node_step, axon_morphology.n_Ranvier, inx_orig
+        )
+        streamlines_axons = place_axons_on_streamlines(
+            streamlines_resampled,
+            axon_morphology.n_Ranvier,
+            self.centering_coordinates,
+        )
+        nodes = np.array(streamlines_axons.get_data()).reshape(
+            -1, axon_morphology.n_Ranvier, 3
+        )
+        return nodes, inx_orig_resampled
+
     def _deploy_axons_fibers(
         self,
         pathway_file: str,
@@ -970,32 +1007,13 @@ class AxonModels:
                         file[projection_name]["idx"][:].shape[idx_shape_inx]
                     )
 
-        # covert fiber table to nibabel streamlines
-        streamlines, inx_orig = convert_fibers_to_streamlines(fiber_array)
+        nodes, inx_orig_resampled = self._seed_nodes(fiber_array, axon_morphology)
 
-        # resample streamlines to nodes of Ranvier
-        streamlines_resampled, _, inx_orig_resampled = resample_fibers_to_Ranviers(
-            streamlines, axon_morphology.node_step, axon_morphology.n_Ranvier, inx_orig
-        )
-
-        # truncate streamlines to match selected axon length
-        # axons are seeded on the segment closest to active contacts
-        # or other ROI, see self.centering_coordinates
-        streamlines_axons = place_axons_on_streamlines(
-            streamlines_resampled, axon_morphology.n_Ranvier, self.centering_coordinates
-        )
-
-        # streamlines_axons already contain the position of Ranvier nodes.
-        # Now we get internodal compartments
-        # and store all coordinates in a 3D array:
-        # compartment index, spatial axis, axon index
-        axon_array = np.zeros(
-            (axon_morphology.n_segments, 3, len(streamlines_axons)), dtype=float
-        )
-
-        # 2-D version for Paraview visualization
-        axon_array_2D = np.zeros(
-            (axon_morphology.n_segments * len(streamlines_axons), 4), dtype=float
+        # nodes already contain the position of Ranvier nodes.
+        # Now we get internodal compartments:
+        # axon index, compartment index, spatial axis
+        axon_array = compartment_coordinates(
+            nodes, axon_morphology.get_local_compartment_coords()
         )
 
         # save axons as separate datasets within groups that correspond to pathways
@@ -1003,51 +1021,10 @@ class AxonModels:
         hf = h5py.File(self.combined_h5_file, "a")
         # TODO this part fails if the file already existed.
         g = hf.create_group(projection_name)
-
-        # get local coordinates for internodal compartments
-        local_comp_coords = axon_morphology.get_local_compartment_coords()
-        glob_ind = 0
-        for inx_axn in range(len(streamlines_axons)):
-            inx_comp = 0
-            for inx in range(axon_morphology.n_Ranvier - 1):
-                # compartments are seeded along the internodal vector
-                internodal_vector_normalized = normalized(
-                    streamlines_axons[inx_axn][inx + 1]
-                    - streamlines_axons[inx_axn][inx]
-                )
-
-                # positions for nodes of Ranvier are known
-                axon_array[inx_comp, :, inx_axn] = streamlines_axons[inx_axn][inx]
-
-                # now place the compartments until the next node
-                for loc_comp_inx in range(1, axon_morphology.n_comp):
-                    axon_array[inx_comp + loc_comp_inx, :, inx_axn] = (
-                        axon_array[inx_comp, :, inx_axn]
-                        + local_comp_coords[loc_comp_inx - 1]
-                        * internodal_vector_normalized[0][:]
-                    )
-
-                inx_comp = inx_comp + axon_morphology.n_comp
-
-            # last node of Ranvier
-            axon_array[-1, :, inx_axn] = streamlines_axons[inx_axn][-1]
-
-            axon_array_2D[glob_ind : glob_ind + axon_morphology.n_segments, :3] = (
-                axon_array[:, :, inx_axn]
-            )
-            axon_array_2D[glob_ind : glob_ind + axon_morphology.n_segments, 3] = (
-                inx_axn + 1
-            )  # because in Matlab they start from 1
-
-            dst = g.create_dataset(
-                "axon" + str(inx_axn), data=axon_array[:, :, inx_axn]
-            )
-
+        for inx_axn in range(axon_array.shape[0]):
+            dst = g.create_dataset("axon" + str(inx_axn), data=axon_array[inx_axn])
             # store "the original" index of the axon
             dst.attrs["inx"] = inx_orig_resampled[inx_axn]
-
-            glob_ind = glob_ind + axon_morphology.n_segments
-
         hf.close()
 
-        return axon_morphology.n_Ranvier, len(streamlines_axons), orig_N_fibers
+        return axon_morphology.n_Ranvier, len(inx_orig_resampled), orig_N_fibers
