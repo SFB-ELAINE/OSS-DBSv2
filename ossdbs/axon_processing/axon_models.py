@@ -21,6 +21,9 @@ from .utilities import (
 
 _logger = logging.getLogger(__name__)
 
+# prefix Lead-DBS puts in front of the names of Multi-Tract connectomes
+_MULTI_TRACT_PREFIX = "Multi-Tract: "
+
 
 def _decode_matlab_string(array) -> str:
     """Decode MATLAB character array to Python string.
@@ -651,12 +654,15 @@ class AxonModels:
 
         # 'Multi-tract' connectomes contain multiple pathways
         # (projections) in separate .mat files
-        if "Multi-Tract" in self.connectome_name:
-            # this file is pre-filtered connectome assembled in one file in Lead-DBS
+        if self.connectome_name.startswith(_MULTI_TRACT_PREFIX):
+            # Lead-DBS assembles the pre-filtered pathways in one file per
+            # hemisphere, in a folder named as the connectome without the
+            # prefix. The name may contain spaces (see ea_prepare_fibers.m).
+            connectome_folder = self.connectome_name.removeprefix(_MULTI_TRACT_PREFIX)
             self.pathway_mat_file = [
                 os.path.join(
                     self.stim_dir,
-                    self.connectome_name.rsplit(" ", 1)[1],
+                    connectome_folder,
                     f"data{hemis_idx + 1}.mat",
                 )
             ]
