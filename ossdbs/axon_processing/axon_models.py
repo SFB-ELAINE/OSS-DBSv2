@@ -649,11 +649,14 @@ class AxonModels:
         # 'Multi-tract' connectomes contain multiple pathways
         # (projections) in separate .mat files
         if "Multi-Tract" in self.connectome_name:
-            # this file is pre-filtered connectome assembled in one file in Lead-DBS
+            # this file is pre-filtered connectome assembled in one file in Lead-DBS,
+            # stored in a folder named as the connectome without the prefix
+            # (see ea_prepare_fibers.m)
+            connectome_folder = self.connectome_name.replace("Multi-Tract: ", "")
             self.pathway_mat_file = [
                 os.path.join(
                     self.stim_dir,
-                    self.connectome_name.rsplit(" ", 1)[1],
+                    connectome_folder,
                     f"data{hemis_idx + 1}.mat",
                 )
             ]
@@ -681,15 +684,18 @@ class AxonModels:
         )  # if StimSets are used, create a dummy ampl_vector
         if stimSets:
             _logger.info("Use stimSets")
-            stim_protocols = np.genfromtxt(
-                os.path.join(
-                    self.stim_dir,
-                    self.oss_sim_folder,
-                    f"Current_protocols_{hemis_idx}.csv",
-                ),
-                dtype=float,
-                delimiter=",",
-                names=True,
+            # atleast_1d: a single protocol row gives a 0-d array
+            stim_protocols = np.atleast_1d(
+                np.genfromtxt(
+                    os.path.join(
+                        self.stim_dir,
+                        self.oss_sim_folder,
+                        f"Current_protocols_{hemis_idx}.csv",
+                    ),
+                    dtype=float,
+                    delimiter=",",
+                    names=True,
+                )
             )
 
             total_contacts = len(list(stim_protocols[0]))

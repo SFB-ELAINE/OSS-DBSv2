@@ -138,6 +138,31 @@ def _run_neuron_simulation(
         return (neuron_index, None, str(e))
 
 
+def neuron_compiler() -> str | None:
+    """Path of NEURON's mechanism compiler (nrnivmodl, mknrndll on Windows).
+
+    Searched on PATH, then next to the Python interpreter (a virtual
+    environment used without activating it) and in ``$NEURONHOME/bin``.
+    """
+    windows = sys.platform == "win32"
+    name = "mknrndll" if windows else "nrnivmodl"
+    found = shutil.which(name)
+    if found is not None:
+        return found
+    dirs = [
+        os.path.dirname(sys.executable),
+        os.path.join(sys.prefix, "Scripts" if windows else "bin"),
+    ]
+    if os.environ.get("NEURONHOME"):
+        dirs.append(os.path.join(os.environ["NEURONHOME"], "bin"))
+    for folder in dirs:
+        for ext in (".bat", "") if windows else ("",):
+            path = os.path.join(folder, name + ext)
+            if os.path.isfile(path) and (windows or os.access(path, os.X_OK)):
+                return path
+    return None
+
+
 class NeuronSimulator(ABC):
     """Interface to NEURON simulator."""
 
@@ -284,9 +309,15 @@ class NeuronSimulator(ABC):
     def compile_neuron_files(self):
         """Compile a NEURON file."""
         _logger.info("Compile NEURON executable")
+        compiler = neuron_compiler()
+        if compiler is None:
+            raise RuntimeError(
+                f"NEURON compiler {self.neuron_executable} not found (searched PATH, "
+                f"{os.path.dirname(sys.executable)} and $NEURONHOME/bin)"
+            )
         # On Windows, .BAT files need shell=True to run via subprocess
         subprocess.run(
-            self.neuron_executable,
+            [compiler],
             # do not change! causes OSError
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,

@@ -8,7 +8,6 @@ if the NEURON compiler (nrnivmodl/mknrndll) is not available.
 import importlib.util
 import multiprocessing as mp
 import os
-import shutil
 import subprocess
 import sys
 
@@ -36,7 +35,9 @@ else:
 
 def _check_neuron_compiler():
     """Check if NEURON compiler is available and executable."""
-    compiler_path = shutil.which(NEURON_COMPILER)
+    from ossdbs.axon_processing.neuron_model import neuron_compiler
+
+    compiler_path = neuron_compiler()
     if compiler_path is None:
         return False
 
@@ -957,3 +958,21 @@ class TestMRG2002Upsampling:
         # Should be upsampled to full resolution
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
+
+
+def test_neuron_compiler_found_next_to_interpreter(tmp_path, monkeypatch):
+    """A venv used without activating it has the compiler off PATH."""
+    from ossdbs.axon_processing import neuron_model
+
+    windows = sys.platform == "win32"
+    name = "mknrndll.bat" if windows else "nrnivmodl"
+    compiler = tmp_path / name
+    compiler.write_text("")
+    compiler.chmod(0o755)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("NEURONHOME", raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    assert neuron_model.neuron_compiler() == str(compiler)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "elsewhere" / "python"))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "elsewhere"))
+    assert neuron_model.neuron_compiler() is None

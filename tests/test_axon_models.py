@@ -478,3 +478,70 @@ class TestSelectAxonMorphologyModel:
         morph = model._select_axon_morphology_model()
 
         assert isinstance(morph, AxonMorphologyMcNeal1976)
+
+
+def _write_leaddbs_parameters(path, connectome, tract_names, stimsets=False):
+    """Minimal oss-dbs_parameters.mat (MATLAB v7.3) as written by Lead-DBS."""
+    import h5py
+
+    def char(group, name, text):
+        group.create_dataset(
+            name, data=np.array([[ord(c)] for c in text], dtype=np.uint16)
+        )
+
+    contacts = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 4.0]])
+    with h5py.File(path, "w") as f:
+        s = f.create_group("settings")
+        char(s, "neuronModel", "McNeal1976")
+        char(s, "connectome", connectome)
+        refs = f.create_group("#refs#")
+        names = []
+        for i, name in enumerate(tract_names):
+            char(refs, f"name{i}", name)
+            names.append(refs[f"name{i}"].ref)
+        s.create_dataset(
+            "connectomeTractNames",
+            data=np.array([names], dtype=h5py.ref_dtype),
+        )
+        refs.create_dataset("loc_rh", data=contacts.T)
+        refs.create_dataset("loc_lh", data=-contacts.T)
+        s.create_dataset(
+            "contactLocation",
+            data=np.array([[refs["loc_rh"].ref], [refs["loc_lh"].ref]]),
+            dtype=h5py.ref_dtype,
+        )
+        s.create_dataset("stimSetMode", data=np.array([[float(stimsets)]]))
+        phi = np.array([[np.nan, -1.0, 0.0], [np.nan, np.nan, np.nan]]).T
+        s.create_dataset("Phi_vector", data=phi)
+        s.create_dataset("axonLength", data=np.full((1, len(tract_names)), 20.0))
+        s.create_dataset("fiberDiameter", data=np.full((1, len(tract_names)), 3.0))
+    return contacts
+
+
+class TestImportLeadDBS:
+    """Tests for reading oss-dbs_parameters.mat."""
+
+    def test_multitract_connectome_name_with_spaces(self, tmp_path):
+        name = "DBS Tractography Atlas v2.1 (Rajamani 2024)"
+        _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", f"Multi-Tract: {name}", ["a", "b"]
+        )
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        assert model.pathway_mat_file == [str(tmp_path / name / "data1.mat")]
+        assert model.projection_names == ["a", "b"]
+
+    @pytest.mark.parametrize("n_protocols", [1, 2])
+    def test_stimsets_protocols(self, tmp_path, n_protocols):
+        contacts = _write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "Multi-Tract: A", ["a"], True
+        )
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        rows = ["nan,-1.0,0.0", "0.0,0.0,2.0"][:n_protocols]
+        (tmp_path / "OSS_sim_files_rh" / "Current_protocols_0.csv").write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        active = [1] if n_protocols == 1 else [1, 2]
+        assert len(model.centering_coordinates) == len(active)
+        for coords, i in zip(model.centering_coordinates, active, strict=True):
+            assert list(coords) == list(contacts[i])
