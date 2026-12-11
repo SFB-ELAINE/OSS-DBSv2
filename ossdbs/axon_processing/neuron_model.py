@@ -14,7 +14,9 @@ import h5py
 import neuron
 import numpy as np
 
+from .allocated_axons import pathway_index
 from .axon_models import AxonMorphologyMcNeal1976, AxonMorphologyMRG2002
+from .fibers import AxonInputError
 from .utilities import (
     create_leaddbs_outputs,
     create_paraview_outputs,
@@ -233,6 +235,23 @@ class NeuronSimulator(ABC):
         """Get the number of original neurons."""
         return self._pathways_dict["N_orig_neurons"][idx]
 
+    def _pathway_index(self, pathway_name: str, position: int, pathway_group) -> int:
+        """Index of a pathway of the time-domain solution in the parameters.
+
+        Pathways are matched by name (see
+        :func:`~ossdbs.axon_processing.allocated_axons.pathway_index`), and the
+        number of axons has to agree.
+        """
+        idx = pathway_index(self._pathways_dict, pathway_name, position)
+        n_axons = len(pathway_group["Status"])
+        if n_axons != self.get_N_seeded_neurons(idx):
+            raise AxonInputError(
+                f"Pathway '{pathway_name}' has {n_axons} axons in the "
+                f"time-domain solution, but {self.get_N_seeded_neurons(idx)} "
+                "in the parameter file. Do both belong to the same allocation?"
+            )
+        return idx
+
     @property
     def downsampled(self) -> bool:
         """Return if model is downsampled."""
@@ -368,7 +387,10 @@ class NeuronSimulator(ABC):
         pathways = list(td_unit_solutions[0].keys())
         pathways.remove("TimeSteps[s]")
 
-        for pathway_idx, pathway_name in enumerate(pathways):
+        for position, pathway_name in enumerate(pathways):
+            pathway_idx = self._pathway_index(
+                pathway_name, position, td_unit_solutions[0][pathway_name]
+            )
             N_neurons = self.get_N_seeded_neurons(pathway_idx)
 
             # Store Status once, assuming it's consistent
@@ -441,8 +463,9 @@ class NeuronSimulator(ABC):
         }
 
         _logger.info("Going through pathways")
-        for pathway_idx, pathway_name in enumerate(pathways):
+        for position, pathway_name in enumerate(pathways):
             pathway_dataset = td_solution[pathway_name]
+            pathway_idx = self._pathway_index(pathway_name, position, pathway_dataset)
             self.check_pathway_activation(
                 pathway_dataset, pathway_idx, pathway_name, scaling_index
             )

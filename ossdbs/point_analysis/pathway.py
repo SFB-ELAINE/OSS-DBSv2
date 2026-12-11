@@ -20,6 +20,10 @@ from .time_results import TimeResult
 
 _logger = logging.getLogger(__name__)
 
+#: A warning is logged if more than this fraction of all axons is (partially)
+#: outside the computational domain.
+OUTSIDE_DOMAIN_WARNING_FRACTION = 0.1
+
 
 class Pathway(PointModel):
     """Pathways comprise populations of axons."""
@@ -106,10 +110,32 @@ class Pathway(PointModel):
         -------
         axons: list
             Returns list of all axons within one group.
+
+        Raises
+        ------
+        ValueError
+            If the axons are not stored as datasets ``axon0``, ``axon1``, ...
+            with ``n_points x 3`` finite coordinates.
         """
+        names = list(file[group].keys())
+        if sorted(names) != sorted(f"axon{i}" for i in range(len(names))):
+            raise ValueError(
+                f"{self._path}: the axons of pathway '{group}' must be named "
+                f"axon0 ... axon{len(names) - 1}, got {sorted(names)[:5]}..."
+            )
         axons = []
-        for sub_group in file[group].keys():
+        for sub_group in names:
             dataset = file[group][sub_group]
+            if (
+                not isinstance(dataset, h5py.Dataset)
+                or dataset.ndim != 2
+                or dataset.shape[1] != 3
+                or not np.all(np.isfinite(dataset[()]))
+            ):
+                raise ValueError(
+                    f"{self._path}: '{group}/{sub_group}' must be an array of "
+                    "n_points x 3 finite coordinates."
+                )
             if "inx" in dataset.attrs:
                 orig_inx = dataset.attrs["inx"]
             else:
@@ -274,12 +300,26 @@ class Pathway(PointModel):
                 "possible NumPy or logic bug."
             )
 
-        if filtered_points.shape[0] == 0:
-            raise ValueError("No points inside the computational domain.")
-
         for name, n_axons, n_axons_inside in pop_axons_stats:
             _logger.info(f"Total axons in {name}: {n_axons}")
             _logger.info(f"Outside the domain: {n_axons - n_axons_inside}")
+
+        # many axons outside the domain usually mean that axons and images
+        # are in different coordinate systems or that the domain is too small
+        hint = (
+            "Check that the fibers are in the coordinate system of the images "
+            "(template or native space) and that the domain is large enough "
+            "for the axon length."
+        )
+        if filtered_points.shape[0] == 0:
+            raise ValueError(f"No axon is inside the computational domain. {hint}")
+        n_total = sum(n_axons for _, n_axons, _ in pop_axons_stats)
+        n_outside = n_total - sum(n_inside for _, _, n_inside in pop_axons_stats)
+        if n_outside > OUTSIDE_DOMAIN_WARNING_FRACTION * n_total:
+            _logger.warning(
+                f"{n_outside} of {n_total} axons are (partially) outside the "
+                f"computational domain and are not simulated. {hint}"
+            )
 
         return filtered_points
 

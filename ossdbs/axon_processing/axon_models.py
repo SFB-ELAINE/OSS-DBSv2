@@ -2,7 +2,6 @@
 # Copyright 2017 Christian Schmidt
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import json
 import logging
 import os
 from abc import ABC, abstractmethod
@@ -10,6 +9,7 @@ from abc import ABC, abstractmethod
 import h5py
 import numpy as np
 
+from .allocated_axons import PARAMETER_FILE, write_axon_parameters
 from .allocation_config import read_allocation_config
 from .axon_default_MRG2002 import get_axon_parameters_template
 from .fibers import FiberBundle, read_leaddbs_fibers
@@ -611,85 +611,44 @@ class AxonModels:
             Nothing is written in this case.
         """
         bundles = self._read_fiber_bundles()
-
-        # within a projection (pathway), number of nodes of Ranvier per axon is fixed
-        n_Ranvier_per_projection_all = np.zeros(shape=len(bundles), dtype=int)
-        n_Neurons_all = np.zeros(shape=len(bundles), dtype=int)
-        orig_n_Neurons_all = np.zeros(shape=len(bundles), dtype=int)
-
         axon_morphology = self._select_axon_morphology_model()
 
+        # description of the pathways with axons, for the parameter file
+        pathways = []
         if os.path.isfile(self.combined_h5_file):
             _logger.info(f"Overwriting {self.combined_h5_file}")
         with h5py.File(self.combined_h5_file, "w") as h5_file:
-            # iterate over projections (fibers) and seed axons
-            for i, bundle in enumerate(bundles):
-                # various geometric parameters for a single axon
-                axon_morphology.update_axon_morphology(
-                    self.axon_diams_all[i], self.axon_lengths_all[i]
+            for bundle, diameter, length in zip(
+                bundles, self.axon_diams_all, self.axon_lengths_all, strict=True
+            ):
+                # within a pathway, the number of nodes of Ranvier is fixed
+                axon_morphology.update_axon_morphology(diameter, length)
+                n_ranvier, n_axons, n_orig = self._deploy_axons_fibers(
+                    bundle, axon_morphology, h5_file
                 )
-
-                (
-                    n_Ranvier_per_projection_all[i],
-                    n_Neurons_all[i],
-                    orig_n_Neurons_all[i],
-                ) = self._deploy_axons_fibers(bundle, axon_morphology, h5_file)
-
                 _logger.info(
-                    f"{n_Neurons_all[i]} axons seeded for "
-                    f"{bundle.name} with "
-                    f"{n_Ranvier_per_projection_all[i]}"
-                    " nodes of Ranvier"
+                    f"{n_axons} axons seeded for {bundle.name} "
+                    f"with {n_ranvier} nodes of Ranvier"
                 )
+                # pathways without fibers have no group in the HDF5 file
+                if n_ranvier != 0:
+                    pathways.append(
+                        {
+                            "name": bundle.name,
+                            "axon_diameter": diameter,
+                            "n_ranvier": n_ranvier,
+                            "n_axons": n_axons,
+                            "n_orig": n_orig,
+                        }
+                    )
 
-        # only add axon diameters for seeded axons
-        self.axon_diams = []
-        n_Ranvier_per_projection = []
-        n_Neurons = []
-        orig_n_Neurons = []
-        for i in range(len(self.axon_diams_all)):
-            if n_Ranvier_per_projection_all[i] != 0:
-                self.axon_diams.append(float(self.axon_diams_all[i]))
-                n_Ranvier_per_projection.append(int(n_Ranvier_per_projection_all[i]))
-                n_Neurons.append(int(n_Neurons_all[i]))
-                orig_n_Neurons.append(int(orig_n_Neurons_all[i]))
-
-        self._save_axon_parameters_in_json(
-            n_Ranvier_per_projection, n_Neurons, orig_n_Neurons
+        write_axon_parameters(
+            os.path.join(self.output_directory, PARAMETER_FILE),
+            self.axon_model,
+            self.connectome_name,
+            self.combined_h5_file,
+            pathways,
         )
-
-    def _save_axon_parameters_in_json(
-        self, n_Ranvier_per_projection, n_Neurons, orig_n_Neurons
-    ):
-        """Save minimally required axon description in a .json file.
-
-        Parameters
-        ----------
-        n_Ranvier_per_projection: list
-            number of nodes of Ranvier for axons of each pathway (one entry per pathway)
-        n_Neurons: list
-            number of neurons seeded per pathway
-        orig_n_Neurons: list
-            number of neurons per pathway as defined
-            in the connectome (before Kuncel pre-filtering)
-        """
-        # dictionary to store axon parameters
-        axon_dict = {
-            "n_Ranvier": n_Ranvier_per_projection,
-            "axon_diams": self.axon_diams,
-            "Axon_Model_Type": self.axon_model,
-            "Name_prepared_neuron_array": self.combined_h5_file,
-            "Neuron_model_array_prepared": True,
-            "N_seeded_neurons": n_Neurons,
-            "N_orig_neurons": orig_n_Neurons,
-            "connectome_name": self.connectome_name,
-        }
-
-        parameter_file = os.path.join(
-            self.output_directory, "Allocated_axons_parameters.json"
-        )
-        with open(parameter_file, "w") as save_as_dict:
-            json.dump(axon_dict, save_as_dict)
 
     def _deploy_axons_fibers(
         self,

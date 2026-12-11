@@ -957,3 +957,95 @@ class TestMRG2002Upsampling:
         # Should be upsampled to full resolution
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
+
+
+def _time_domain_solution(axon_file, td_file, n_time_steps=20):
+    """Zero potential on allocated axons, laid out as Pathway writes it."""
+    with h5py.File(axon_file) as axons, h5py.File(td_file, "w") as td:
+        td.create_dataset("TimeSteps[s]", data=np.arange(n_time_steps) * 1e-5)
+        for name in axons:
+            group = td.create_group(name)
+            group.create_dataset("Status", data=np.zeros(len(axons[name]), int))
+            for axon in axons[name]:
+                points = axons[name][axon][()]
+                sub_group = group.create_group(axon)
+                sub_group.attrs["inx"] = axons[name][axon].attrs["inx"]
+                sub_group.create_dataset("Points[mm]", data=points)
+                sub_group.create_dataset(
+                    "Potential[V]", data=np.zeros((len(points), n_time_steps))
+                )
+
+
+class TestPathwayMatching:
+    """Pathways of the solution are matched to the parameters by name."""
+
+    @pytest.fixture
+    def allocation(self, tmp_path):
+        """Two MRG2002 pathways allocated in non-alphabetical order."""
+        import json
+
+        import scipy.io
+
+        from ossdbs.axon_processing import AxonModels
+        from tests.matlab_files import straight_fibers
+
+        scipy.io.savemat(
+            tmp_path / "tracts.mat",
+            {
+                "DRTT": straight_fibers([0.0, 1.0], length=40.0),
+                "BA6": straight_fibers([2.0], length=40.0),
+            },
+        )
+        settings = {
+            "pathway_mat_file": [str(tmp_path / "tracts.mat")],
+            "projection_names": ["DRTT", "BA6"],
+            "axon_diams_all": [5.7, 3.0],
+            "axon_lengths_all": [15.0, 15.0],
+            "centering_coordinates": [[0.0, 0.0, 0.0]],
+            "axon_model": "MRG2002",
+            "combined_h5_file": str(tmp_path / "Allocated_axons.h5"),
+        }
+        (tmp_path / "settings.json").write_text(json.dumps(settings))
+        AxonModels(
+            str(tmp_path), 0, str(tmp_path / "settings.json")
+        ).convert_fibers_to_axons()
+        _time_domain_solution(tmp_path / "Allocated_axons.h5", tmp_path / "td.h5")
+        return tmp_path
+
+    @requires_neuron
+    def test_pathways_matched_by_name(self, allocation):
+        import json
+
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        assert parameters["pathway_names"] == ["DRTT", "BA6"]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        for name in ("BA6", "DRTT"):
+            status = json.loads(
+                (allocation / "pam" / f"Pathway_status_{name}.json").read_text()
+            )
+            assert status["pathway_name"] == name
+
+    @requires_neuron
+    def test_number_of_axons_must_match(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        parameters["N_seeded_neurons"] = [1, 1]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="'DRTT' has 2 axons"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )

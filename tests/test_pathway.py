@@ -1,3 +1,5 @@
+import logging
+
 import h5py
 import numpy as np
 import pytest
@@ -105,3 +107,55 @@ def test_two_populations(h5_file_2_pathway):
     assert axon_names == [["axon0", "axon1"], ["axon0", "axon1", "axon2"]]
     axon_numbers = pathway.get_axon_numbers()
     assert axon_numbers == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "datasets",
+    [
+        {"axon0": [[0, 0, 0], [1, 1, 1]], "axon2": [[2, 2, 2], [3, 3, 3]]},
+        {"axon0": [[0, 0, 0], [1, 1, 1]], "fiber1": [[2, 2, 2], [3, 3, 3]]},
+    ],
+)
+def test_axon_names_required(tmp_path, datasets):
+    with h5py.File(tmp_path / "axons.h5", "w") as f:
+        for name, points in datasets.items():
+            f.create_dataset(f"pop1/{name}", data=np.array(points, float))
+    with pytest.raises(ValueError, match=r"must be named axon0 \.\.\. axon1"):
+        Pathway(tmp_path / "axons.h5")
+
+
+@pytest.mark.parametrize(
+    "points", [[[0, 0], [1, 1]], [0, 0, 0], [[0, 0, 0], [np.nan, 1, 1]]]
+)
+def test_axon_points_required(tmp_path, points):
+    with h5py.File(tmp_path / "axons.h5", "w") as f:
+        f.create_dataset("pop1/axon0", data=np.array(points, float))
+    with pytest.raises(ValueError, match="'pop1/axon0' must be an array"):
+        Pathway(tmp_path / "axons.h5")
+
+
+def _grid_points(inside):
+    """Masked points of the one-pathway file, one flag per point."""
+    data = np.array([[0, 0, 0], [1, 1, 1], [2, 2, 2], [3, 3, 3]])
+    mask = ~np.array(inside)[:, None]
+    return np.ma.MaskedArray(data, mask=np.broadcast_to(mask, data.shape))
+
+
+def test_warning_if_axons_outside(h5_file_1_pathway, caplog):
+    pathway = Pathway(h5_file_1_pathway)
+    with caplog.at_level(logging.WARNING):
+        pathway.filter_for_geometry(_grid_points([True, True, True, False]))
+    assert "1 of 2 axons are (partially) outside" in caplog.text
+
+
+def test_no_warning_if_axons_inside(h5_file_1_pathway, caplog):
+    pathway = Pathway(h5_file_1_pathway)
+    with caplog.at_level(logging.WARNING):
+        pathway.filter_for_geometry(_grid_points([True, True, True, True]))
+    assert "outside" not in caplog.text
+
+
+def test_all_axons_outside(h5_file_1_pathway):
+    pathway = Pathway(h5_file_1_pathway)
+    with pytest.raises(ValueError, match=r"No axon is inside.*coordinate system"):
+        pathway.filter_for_geometry(_grid_points([True, False, False, True]))
