@@ -958,6 +958,24 @@ class TestMRG2002Upsampling:
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
 
+    @pytest.mark.parametrize("fiber_diam", [3.0, 5.7])
+    def test_linear_potential_is_kept(self, fiber_diam):
+        """A potential that is linear along the axon stays linear."""
+        from ossdbs.axon_processing.axon_models import AxonMorphologyMRG2002
+        from ossdbs.axon_processing.neuron_model import MRG2002
+
+        full = AxonMorphologyMRG2002()
+        full.update_axon_morphology(fiber_diam, n_Ranvier=5)
+        downsampled = AxonMorphologyMRG2002(downsampled=True)
+        downsampled.update_axon_morphology(fiber_diam, n_Ranvier=5)
+
+        upsampled = MRG2002.upsample_voltage(
+            None, downsampled.compartment_positions()[:, None], fiber_diam, full
+        )
+        np.testing.assert_allclose(
+            upsampled[:, 0], full.compartment_positions(), atol=1e-12
+        )
+
 
 def _time_domain_solution(axon_file, td_file, n_time_steps=20):
     """Zero potential on allocated axons, laid out as Pathway writes it."""

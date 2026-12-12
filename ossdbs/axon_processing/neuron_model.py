@@ -13,6 +13,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import h5py
 import neuron
 import numpy as np
+from scipy.interpolate import make_interp_spline
 
 from .axon_models import AxonMorphologyMcNeal1976, AxonMorphologyMRG2002
 from .fibers import AxonInputError
@@ -32,19 +33,6 @@ _mp_context = mp.get_context("spawn")
 NEURON_PROCESS_TIMEOUT = 30
 
 NEURON_DIR = "neuron_model"
-
-# MRG2002 segment structure constants (from McIntyre et al. 2002)
-# For large fibers (diameter >= 5.7 µm):
-#   Full model: 11 segments per internode (node-para1-para2-6*inter-para2-para1-node)
-#   Downsampled: 3 segments per internode (node-inter-inter-node)
-MRG2002_SEGMENTS_PER_INTERNODE_LARGE = 11
-MRG2002_DOWNSAMPLED_SEGMENTS_LARGE = 3
-
-# For small fibers (diameter < 5.7 µm):
-#   Full model: 8 segments per internode (node-para1-para2-3*inter-para2-para1-node)
-#   Downsampled: 2 segments per internode (node-inter-node)
-MRG2002_SEGMENTS_PER_INTERNODE_SMALL = 8
-MRG2002_DOWNSAMPLED_SEGMENTS_SMALL = 2
 
 # Track if mechanisms are loaded in this process (for worker processes)
 _mechanisms_loaded = False
@@ -409,7 +397,8 @@ class NeuronSimulator(ABC):
                 if status_dataset_first_solution[neuron_index] == 0:
                     neuron_name = "axon" + str(neuron_index)
 
-                    # Read all neuron potentials for this axon across all solutions into a list of arrays
+                    # Read all neuron potentials for this axon across all
+                    # solutions into a list of arrays
                     neuron_potentials_all_solutions = []
                     for solution_i in range(len(td_unit_solutions)):
                         pathway_dataset = td_unit_solutions[solution_i][pathway_name]
@@ -425,7 +414,8 @@ class NeuronSimulator(ABC):
                     scaling_vector_np = np.array(scaling_vector)
 
                     # Perform the vectorized scalar multiplication and sum
-                    # (num_solutions, time_points) * (num_solutions,) -> (num_solutions, time_points)
+                    # (num_solutions, time_points) * (num_solutions,)
+                    # -> (num_solutions, time_points)
                     # The multiplication broadcasts scaling_vector_np along axis=1
                     scaled_potentials = (
                         all_potentials_stacked
@@ -874,192 +864,33 @@ class MRG2002(NeuronSimulator):
         self.paste_to_hoc(parameters_dict)
 
     def upsample_voltage(self, v_time_sol, axonDiam, axon_morphology):
-        """Upsample potential distribution for downsampled neurons by interpolating.
+        """Upsample the potential of a downsampled axon to the full model.
+
+        The potential of the compartments that the downsampled model leaves
+        out is interpolated linearly along the axon.
 
         Parameters
         ----------
         v_time_sol: numpy.ndarray
-            LxM potential distribution (in V) in space (on the neuron)
-            and time (DBS signal)
+            LxM potential (in V) at the L compartments of the downsampled model
+            and M time steps
         axonDiam: float
             Diameter of axon
         axon_morphology: AxonMorphology
-            Model of axon morphology
+            Morphology of the full model
 
         Returns
         -------
         v_time_sol_full: NxM numpy.ndarray
-
-        Notes
-        -----
-        TODO estimate ratios directly from the morphology
-        TODO refactor code
         """
-        _logger.debug("Upsampling voltage")
-        # Interpolate voltage from downsampled to full resolution
-        # Large fibers: 11 segments/internode, downsampled to 3
-        # Small fibers: 8 segments/internode, downsampled to 2
-
-        n_segments_actual = axon_morphology.n_segments
-        _logger.debug(
-            f"Upsampling from {v_time_sol.shape[0]} to {n_segments_actual} segments"
+        downsampled = AxonMorphologyMRG2002(downsampled=True)
+        downsampled.update_axon_morphology(
+            axonDiam, n_Ranvier=axon_morphology.n_Ranvier
         )
-
-        v_time_sol_full = np.zeros((n_segments_actual, v_time_sol.shape[1]), float)
-
-        if axonDiam >= 5.7:
-            n_seg = MRG2002_SEGMENTS_PER_INTERNODE_LARGE  # 11
-            n_ds = MRG2002_DOWNSAMPLED_SEGMENTS_LARGE  # 3
-
-            # fill out nodes first
-            for k in np.arange(0, n_segments_actual, n_seg):
-                z = int(k / n_seg) * n_ds
-                v_time_sol_full[k, :] = v_time_sol[z, :]
-
-            # now two segments in between (at positions 3 and 8 within internode)
-            for k in np.arange(3, n_segments_actual, n_seg):
-                z = int(k / n_seg) * n_ds + 1
-                v_time_sol_full[k, :] = v_time_sol[z, :]
-
-            for k in np.arange(8, n_segments_actual, n_seg):
-                z = int(k / n_seg) * n_ds + 2
-                v_time_sol_full[k, :] = v_time_sol[z, :]
-
-            # node -- -- intern -- -- -- -- intern -- -- node ->
-            # ruff: noqa: E501
-            # node-para1-para2-intern-intern-intern-intern-intern-intern-para2-para1-node
-            internodal_length = (
-                axon_morphology.node_step
-                - axon_morphology.ranvier_length
-                - (axon_morphology.para2_length + axon_morphology.para1_length) * 2.0
-            ) / 6.0
-            dist_node_internode = (
-                (axon_morphology.ranvier_length + internodal_length) * 0.5
-                + axon_morphology.para1_length
-                + axon_morphology.para2_length
-            )
-            ratio_1 = (
-                (axon_morphology.ranvier_length + axon_morphology.para1_length)
-                * 0.5
-                / dist_node_internode
-            )
-            ratio_2 = (
-                ratio_1
-                + (axon_morphology.para1_length + axon_morphology.para2_length)
-                * 0.5
-                / dist_node_internode
-            )
-            ratio_3 = internodal_length / dist_node_internode
-            ratio_4 = ratio_3 + internodal_length / dist_node_internode
-
-            # now interpolate to the rest
-            list_interp = [
-                [1, 2],
-                [4, 5, 6, 7],
-                [9, 10],
-            ]  # local indices of interpolated segments
-            for interv in range(len(list_interp)):
-                for j in np.arange(0, n_segments_actual - 1, n_seg):
-                    if interv == 0:
-                        v_time_sol_full[j + 1, :] = (1 - ratio_1) * v_time_sol_full[
-                            j, :
-                        ] + (ratio_1) * v_time_sol_full[j + 3, :]
-                        v_time_sol_full[j + 2, :] = (1 - ratio_2) * v_time_sol_full[
-                            j, :
-                        ] + (ratio_2) * v_time_sol_full[j + 3, :]
-                    elif interv == 1:
-                        v_time_sol_full[j + 4, :] = (1 - ratio_3) * v_time_sol_full[
-                            j + 3, :
-                        ] + ratio_3 * v_time_sol_full[j + 8, :]
-                        v_time_sol_full[j + 5, :] = (1 - ratio_4) * v_time_sol_full[
-                            j + 3, :
-                        ] + ratio_4 * v_time_sol_full[j + 8, :]
-                        v_time_sol_full[j + 6, :] = (
-                            ratio_4 * v_time_sol_full[j + 3, :]
-                            + (1 - ratio_4) * v_time_sol_full[j + 8, :]
-                        )
-                        v_time_sol_full[j + 7, :] = (
-                            ratio_3 * v_time_sol_full[j + 3, :]
-                            + (1 - ratio_3) * v_time_sol_full[j + 8, :]
-                        )
-                    else:
-                        v_time_sol_full[j + 9, :] = (
-                            ratio_2 * v_time_sol_full[j + 8, :]
-                            + (1 - ratio_2) * v_time_sol_full[j + n_seg, :]
-                        )
-                        v_time_sol_full[j + 10, :] = (
-                            ratio_1 * v_time_sol_full[j + 8, :]
-                            + (1 - ratio_1) * v_time_sol_full[j + n_seg, :]
-                        )
-        else:
-            # Small fiber: interpolate voltage between node - center - node
-            n_seg = MRG2002_SEGMENTS_PER_INTERNODE_SMALL  # 8
-            n_ds = MRG2002_DOWNSAMPLED_SEGMENTS_SMALL  # 2
-
-            # fill out nodes first
-            for k in np.arange(0, n_segments_actual, n_seg):
-                z = int(k / n_seg) * n_ds
-                v_time_sol_full[k, :] = v_time_sol[z, :]
-
-            # now the center between nodes (at position 4 within internode)
-            for k in np.arange(4, n_segments_actual, n_seg):
-                z = int(k / n_seg) * n_ds + 1
-                v_time_sol_full[k, :] = v_time_sol[z, :]
-
-            # node -- -- -- internodal -- -- -- node  ->  node-para1-para2-intern-intern-intern-para2-para1-node
-            dist_node_internode = axon_morphology.node_step / 2.0
-            internodal_length = (
-                axon_morphology.node_step
-                - axon_morphology.ranvier_length
-                - (axon_morphology.para2_length + axon_morphology.para1_length) * 2
-            ) / 3.0
-            ratio_1 = (
-                (axon_morphology.ranvier_length + axon_morphology.para1_length)
-                * 0.5
-                / dist_node_internode
-            )
-            ratio_2 = (
-                ratio_1
-                + (axon_morphology.para1_length + axon_morphology.para2_length)
-                * 0.5
-                / dist_node_internode
-            )
-            ratio_3 = (
-                ratio_2
-                + (axon_morphology.para2_length + internodal_length)
-                * 0.5
-                / dist_node_internode
-            )
-
-            # now interpolate to the rest
-            list_interp = [
-                [1, 2, 3],
-                [5, 6, 7],
-            ]  # local indices of interpolated segments
-            for interv in range(len(list_interp)):
-                for j in np.arange(0, axon_morphology.n_segments - 1, n_seg):
-                    if interv == 0:  # ratios based on intercompartment distances
-                        v_time_sol_full[j + 1, :] = (1 - ratio_1) * v_time_sol_full[
-                            j, :
-                        ] + (ratio_1) * v_time_sol_full[j + 4, :]
-                        v_time_sol_full[j + 2, :] = (1 - ratio_2) * v_time_sol_full[
-                            j, :
-                        ] + (ratio_2) * v_time_sol_full[j + 4, :]
-                        v_time_sol_full[j + 3, :] = (1 - ratio_3) * v_time_sol_full[
-                            j, :
-                        ] + (ratio_3) * v_time_sol_full[j + 4, :]
-                    else:
-                        v_time_sol_full[j + 5, :] = (ratio_3) * v_time_sol_full[
-                            j + 4, :
-                        ] + (1 - ratio_3) * v_time_sol_full[j + n_seg, :]
-                        v_time_sol_full[j + 6, :] = (ratio_2) * v_time_sol_full[
-                            j + 4, :
-                        ] + (1 - ratio_2) * v_time_sol_full[j + n_seg, :]
-                        v_time_sol_full[j + 7, :] = (ratio_1) * v_time_sol_full[
-                            j + 4, :
-                        ] + (1 - ratio_1) * v_time_sol_full[j + n_seg, :]
-
-        return v_time_sol_full
+        interpolation = make_interp_spline(
+            downsampled.compartment_positions(), v_time_sol, k=1, axis=0
+        )
+        return interpolation(axon_morphology.compartment_positions())
 
 
 class McNeal1976(NeuronSimulator):

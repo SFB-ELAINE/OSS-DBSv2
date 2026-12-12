@@ -97,6 +97,16 @@ class AxonMorphology(ABC):
 
         """
 
+    def compartment_positions(self) -> np.ndarray:
+        """Distances (mm) of all compartments from the first node of Ranvier.
+
+        The distances are measured along the axon, in the order in which the
+        compartments are stored and their potentials passed to NEURON.
+        """
+        local = np.concatenate([[0.0], self.get_local_compartment_coords()])
+        internodes = np.arange(self.n_Ranvier - 1)[:, None] * self.node_step + local
+        return np.append(internodes.ravel(), (self.n_Ranvier - 1) * self.node_step)
+
     @property
     def n_comp(self):
         """Number of compartments."""
