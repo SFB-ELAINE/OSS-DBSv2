@@ -1123,3 +1123,84 @@ class TestPathwayMatching:
             simulator.process_pathways(
                 simulator.load_solution(str(allocation / "td.h5"))
             )
+
+
+# Builds the cell of a NEURON template as OSS-DBS does, plays the value k + 1
+# as waveform k with the template's own stimul(), and prints, for every
+# section, the waveform it got and its distance (um) along the axon from the
+# middle of the first node. Runs in its own process: NEURON loads a hoc file
+# only once.
+_CELL_SCRIPT = """
+import json, os, sys
+import neuron
+from neuron import h
+workdir, hoc_file, extra_initialization = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+neuron.load_mechanisms(workdir)
+h.load_file(os.path.join(workdir, hoc_file))
+if extra_initialization:
+    h.deletenodes(); h.createnodes(); h.dependent_var(); h.initialize()
+for k in range(len(h.wf)):
+    h.wf[k] = h.Vector([k + 1.0] * 3)
+h.stimul()
+h.distance(0, 0.5, sec=h.node[0])
+print(json.dumps([
+    [round(sec(0.5).e_extracellular) - 1, h.distance(1, 0.5, sec=sec)]
+    for sec in h.allsec()
+]))
+"""
+
+
+class TestNeuronGeometry:
+    """The NEURON cell must have its compartments where Python has them."""
+
+    @requires_neuron
+    @pytest.mark.parametrize(
+        ("model", "fiber_diam"),
+        [("MRG2002", 3.0), ("MRG2002", 5.7)],
+    )
+    def test_compartment_positions(self, tmp_path, model, fiber_diam):
+        """Each potential reaches the compartment where it was computed."""
+        import json
+
+        from ossdbs.axon_processing import axon_models, neuron_model
+
+        n_ranvier = 5
+        pathways_dict = {
+            "Axon_Model_Type": model,
+            "connectome_name": "test",
+            "axon_diams": [fiber_diam],
+            "n_Ranvier": [n_ranvier],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        output_path = str(tmp_path / "output")
+        os.makedirs(output_path)
+        simulator = getattr(neuron_model, model)(pathways_dict, output_path)
+        morphology = getattr(axon_models, f"AxonMorphology{model}")()
+        morphology.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+        simulator.modify_hoc_file(n_ranvier, 1000, morphology)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _CELL_SCRIPT,
+                simulator._neuron_workdir,
+                simulator.hoc_file,
+                "1" if simulator._extra_initialization else "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        sections = json.loads(result.stdout.strip().splitlines()[-1])
+
+        # every section is part of the cable and gets exactly one potential
+        waveforms = sorted(k for k, _ in sections)
+        assert waveforms == list(range(morphology.n_segments))
+        positions = dict(sections)
+        np.testing.assert_allclose(
+            [positions[k] for k in waveforms],
+            morphology.compartment_positions() * 1e3,
+            atol=1e-6,
+        )

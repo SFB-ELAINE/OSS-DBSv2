@@ -813,6 +813,7 @@ class MRG2002(NeuronSimulator):
             "paraD1",
             "paraD2",
             "deltax",
+            "interlength",
             "nl",
             "steps_per_ms",
         ]
@@ -837,16 +838,11 @@ class MRG2002(NeuronSimulator):
     def modify_hoc_file(self, nRanvier, stepsPerMs, axon_morphology):
         """Update parameters in the hoc file."""
         fiber_diam = axon_morphology.fiber_diam
-        if fiber_diam >= 5.7:
-            axoninter = (nRanvier - 1) * 6
-        else:
-            axoninter = (nRanvier - 1) * 3
-
         parameters_dict = {
             "axonnodes": nRanvier,
             "paranodes1": axon_morphology.n_para1,
             "paranodes2": axon_morphology.n_para2,
-            "axoninter": axoninter,
+            "axoninter": (nRanvier - 1) * axon_morphology.n_inter,
             "axontotal": axon_morphology.n_segments,
             "v_init": self._v_init,
             "fiberD": fiber_diam,
@@ -858,6 +854,7 @@ class MRG2002(NeuronSimulator):
             "paraD1": axon_morphology.para1_d,
             "paraD2": axon_morphology.para2_d,
             "deltax": axon_morphology.node_step * 1e3,
+            "interlength": axon_morphology.inter_length * 1e3,
             "nl": axon_morphology.lamellas,
             "steps_per_ms": stepsPerMs,
         }

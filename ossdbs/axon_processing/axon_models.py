@@ -221,9 +221,10 @@ class AxonMorphologyMRG2002(AxonMorphology):
     def n_Ranvier(self, value):
         """Nodes of Ranvier."""
         AxonMorphology.n_Ranvier.fset(self, value)
-        # MRG2002 specific code
-        self.n_para1 = (self.para1_nodes * self.n_Ranvier - 1) / (21 - 1)
-        self.n_para2 = (self.para2_nodes * self.n_Ranvier - 1) / (21 - 1)
+        # MRG2002 specific code: paranodal compartments of all internodes
+        n_internodes = self.n_Ranvier - 1
+        self.n_para1 = self.para1_nodes * n_internodes // (self.ranvier_nodes - 1)
+        self.n_para2 = self.para2_nodes * n_internodes // (self.ranvier_nodes - 1)
 
     def get_n_comp(self, downsampled):
         """Get number of compartments depending on sampling."""
@@ -295,13 +296,14 @@ class AxonMorphologyMRG2002(AxonMorphology):
 
         self.n_comp = self.get_n_comp(self.downsampled)
 
-        tmp_inter_length = (
-            self.node_step - 2 * self.para1_length - 2 * self.para2_length * 2
-        )
-        if self.fiber_diam >= 5.7:
-            self.inter_length = tmp_inter_length / 6
-        else:
-            self.inter_length = tmp_inter_length / 3
+        # node - MYSA - FLUT - n_inter * STIN - FLUT - MYSA - node
+        self.n_inter = self.inter_nodes // (self.ranvier_nodes - 1)
+        self.inter_length = (
+            self.node_step
+            - self.ranvier_length
+            - 2 * self.para1_length
+            - 2 * self.para2_length
+        ) / self.n_inter
         # check what was provided, axon_length takes precedence
         if axon_length is not None:
             self.axon_length = axon_length
