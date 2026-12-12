@@ -1156,7 +1156,7 @@ class TestNeuronGeometry:
     @requires_neuron
     @pytest.mark.parametrize(
         ("model", "fiber_diam"),
-        [("MRG2002", 3.0), ("MRG2002", 5.7)],
+        [("MRG2002", 3.0), ("MRG2002", 5.7), ("McNeal1976", 3.0)],
     )
     def test_compartment_positions(self, tmp_path, model, fiber_diam):
         """Each potential reaches the compartment where it was computed."""

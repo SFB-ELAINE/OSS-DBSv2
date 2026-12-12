@@ -393,7 +393,15 @@ class AxonMorphologyMRG2002(AxonMorphology):
 
 
 class AxonMorphologyMcNeal1976(AxonMorphology):
-    """Axon morphology class for the McNeal1976 model."""
+    """Axon morphology class for the McNeal1976 model.
+
+    The values below are written to the NEURON template (axon5.hoc).
+    """
+
+    # length of an internode / fiber diameter
+    internode_ratio = 100.0
+    # length of a node of Ranvier in mm
+    node_length = 2.5e-3
 
     @property
     def n_comp(self):
@@ -403,8 +411,8 @@ class AxonMorphologyMcNeal1976(AxonMorphology):
 
     @property
     def node_step(self):
-        """Node step."""
-        return self.fiber_diam * 0.2
+        """Distance between the middles of two nodes of Ranvier in mm."""
+        return self.internode_ratio * self.fiber_diam * 1e-3 + self.node_length
 
     @node_step.setter
     def node_step(self, value):

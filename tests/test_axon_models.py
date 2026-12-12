@@ -211,11 +211,10 @@ class TestAxonMorphologyMcNeal1976:
         assert morph.n_comp == 2
 
     def test_node_step_depends_on_fiber_diam(self):
-        """Test that node_step is 0.2 * fiber_diam."""
+        """Internode of 100 fiber diameters plus a node of 2.5 um."""
         morph = AxonMorphologyMcNeal1976()
         morph.update_axon_morphology(10.0, n_Ranvier=21)
-        # node_step = fiber_diam * 0.2
-        assert morph.node_step == 10.0 * 0.2  # 2.0
+        assert morph.node_step == pytest.approx(1.0025)
 
     def test_update_axon_morphology(self):
         """Test morphology update for McNeal1976."""

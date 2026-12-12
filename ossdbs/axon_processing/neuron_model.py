@@ -905,8 +905,9 @@ class McNeal1976(NeuronSimulator):
     def paste_to_hoc(self, parameters_dict):
         """Update the hoc file with parameters."""
         info_to_update = ["axonnodes", "v_init", "steps_per_ms"]
+        geometry_info = ["fiber_diam", "internode_ratio", "node_length"]
 
-        if not set(info_to_update) == set(parameters_dict.keys()):
+        if not set(info_to_update + geometry_info) == set(parameters_dict.keys()):
             raise ValueError("Need to provide all parameters: {info_to_update}")
 
         hoc_file = fileinput.input(
@@ -924,16 +925,20 @@ class McNeal1976(NeuronSimulator):
             print(line, end="")
         hoc_file.close()
 
-        NNODES_line = "NNODES ="
-        axonnodes = parameters_dict["axonnodes"]
-        NNODES_input = f"NNODES = {axonnodes}\n"
-
+        # geometry of the axon, see AxonMorphologyMcNeal1976
+        geometry = {
+            "NNODES": parameters_dict["axonnodes"],
+            "DIAM": parameters_dict["fiber_diam"],
+            "ELD": parameters_dict["internode_ratio"],
+            "GAP": parameters_dict["node_length"] * 0.1,  # mm to cm
+        }
         hoc_file = fileinput.input(
             files=os.path.join(self._neuron_workdir, "axon5.hoc"), inplace=1
         )
         for line in hoc_file:
-            if line.startswith(NNODES_line):
-                line = NNODES_input
+            for name, value in geometry.items():
+                if line.startswith(f"{name} ="):
+                    line = f"{name} = {value}\n"
             print(line, end="")
         hoc_file.close()
 
@@ -945,5 +950,8 @@ class McNeal1976(NeuronSimulator):
             "v_init": self._v_init,
             "axonnodes": nRanvier,
             "steps_per_ms": stepsPerMs,
+            "fiber_diam": axon_morphology.fiber_diam,
+            "internode_ratio": axon_morphology.internode_ratio,
+            "node_length": axon_morphology.node_length,
         }
         self.paste_to_hoc(parameters_dict)
