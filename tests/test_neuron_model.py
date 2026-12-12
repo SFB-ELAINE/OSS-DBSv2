@@ -8,6 +8,7 @@ if the NEURON compiler (nrnivmodl/mknrndll) is not available.
 import importlib.util
 import multiprocessing as mp
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1123,6 +1124,25 @@ class TestPathwayMatching:
             simulator.process_pathways(
                 simulator.load_solution(str(allocation / "td.h5"))
             )
+
+    @requires_neuron
+    def test_other_node_spacing(self, allocation, caplog):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        # axons twice as long as allocated
+        with h5py.File(allocation / "td.h5", "a") as td:
+            for name, axon in td["BA6"].items():
+                if name.startswith("axon"):
+                    axon["Points[mm]"][...] *= 2
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        assert re.search(r"'BA6': .* apart, but 0\.278 mm", caplog.text)
+        assert "'DRTT'" not in caplog.text
 
 
 # Builds the cell of a NEURON template as OSS-DBS does, plays the value k + 1

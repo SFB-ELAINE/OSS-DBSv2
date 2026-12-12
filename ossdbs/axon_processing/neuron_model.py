@@ -597,14 +597,26 @@ class NeuronSimulator(ABC):
             _logger.debug(f"n_segments_actual: {n_segments_actual}")
         else:
             n_segments_actual = axon_morphology.n_segments
-        n_points = len(pathway_dataset["axon0"]["Points[mm]"]) if N_neurons else 0
-        if N_neurons and n_points != n_segments_actual:
+        points = np.array(pathway_dataset["axon0"]["Points[mm]"]) if N_neurons else []
+        model_name = f"{self._pathways_dict['Axon_Model_Type']} with {axon_diam} um"
+        if N_neurons and len(points) != n_segments_actual:
             raise AxonInputError(
-                f"Pathway '{pathway_name}': the axons have {n_points} points, but "
-                f"{self._pathways_dict['Axon_Model_Type']} with {axon_diam} um and "
-                f"{n_Ranvier} nodes of Ranvier needs {n_segments_actual}. Were the "
-                "axons allocated for another axon model?"
+                f"Pathway '{pathway_name}': the axons have {len(points)} points, but "
+                f"{model_name} and {n_Ranvier} nodes of Ranvier needs "
+                f"{n_segments_actual}. Were the axons allocated for another axon "
+                "model?"
             )
+        if N_neurons:
+            nodes = points[:: (n_segments_actual - 1) // (n_Ranvier - 1)]
+            spacing = np.median(np.linalg.norm(np.diff(nodes, axis=0), axis=1))
+            # allocated axons are within a few percent of the node step
+            if not np.isclose(spacing, axon_morphology.node_step, rtol=0.1):
+                _logger.warning(
+                    f"Pathway '{pathway_name}': the nodes of Ranvier of the axons "
+                    f"are {spacing:.4g} mm apart, but {axon_morphology.node_step:.4g}"
+                    f" mm in {model_name}. Allocate the axons again (McNeal1976 "
+                    "axons from older OSS-DBS versions have another node spacing)."
+                )
         stepsPerMs = int(1.0 / self.signal_dict["time_step"])
 
         # Modify HOC file BEFORE any multiprocessing starts
