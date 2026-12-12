@@ -1,6 +1,6 @@
 """Write fibers for the MRG2002 example from the bundled McNeal1976 axons.
 
-The axons of ``../Allocated_axons.h5`` (three pathways, 13.2 mm long) are
+The axons of ``../Allocated_axons.h5`` (three pathways, 12.7 mm long) are
 used as fibers, so that MRG2002 axons can be allocated on the same
 trajectories. Every fourth axon is kept: an MRG2002 axon has four times as
 many points as a McNeal1976 axon, and the memory of the field computation
