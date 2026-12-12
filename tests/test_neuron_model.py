@@ -234,6 +234,30 @@ class TestNeuronSimulatorInit:
         assert simulator._v_init == -70.0
 
     @requires_neuron
+    def test_compiler_found_without_activated_venv(self, tmp_path, monkeypatch):
+        """Test the mechanisms are compiled if python's folder is not on PATH."""
+        from ossdbs.axon_processing.neuron_model import McNeal1976
+
+        python_dir = os.path.dirname(sys.executable)
+        compiler = shutil.which(NEURON_COMPILER)
+        if os.path.dirname(compiler) != python_dir:
+            pytest.skip("NEURON compiler is not installed next to python")
+        path = os.environ["PATH"].split(os.pathsep)
+        monkeypatch.setenv("PATH", os.pathsep.join(d for d in path if d != python_dir))
+        assert shutil.which(NEURON_COMPILER) is None
+
+        pathways_dict = {
+            "Axon_Model_Type": "McNeal1976",
+            "connectome_name": "test_connectome",
+            "axon_diams": [5.7],
+            "n_Ranvier": [21],
+            "N_seeded_neurons": [10],
+            "N_orig_neurons": [10],
+        }
+        # compiles the mechanisms
+        McNeal1976(pathways_dict, str(tmp_path / "output"))
+
+    @requires_neuron
     def test_downsampled_detection(self, tmp_path):
         """Test that downsampled models are correctly detected."""
         from ossdbs.axon_processing.neuron_model import MRG2002

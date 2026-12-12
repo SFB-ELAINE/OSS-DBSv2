@@ -284,6 +284,11 @@ class NeuronSimulator(ABC):
     def compile_neuron_files(self):
         """Compile a NEURON file."""
         _logger.info("Compile NEURON executable")
+        # pip installs the compiler next to python, which is not on PATH
+        # if a virtual environment is used without activating it
+        path = os.pathsep.join(
+            [os.environ.get("PATH", ""), os.path.dirname(sys.executable)]
+        )
         # On Windows, .BAT files need shell=True to run via subprocess
         subprocess.run(
             self.neuron_executable,
@@ -292,6 +297,7 @@ class NeuronSimulator(ABC):
             stderr=subprocess.STDOUT,
             cwd=os.path.abspath(self._neuron_workdir),
             shell=(sys.platform == "win32"),
+            env={**os.environ, "PATH": path},
         )
         _logger.info("Load mechanisms into environment")
         # TODO should be written in a safer way
