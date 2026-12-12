@@ -64,6 +64,12 @@ class TestAxonMorphologyMRG2002:
         morph.update_axon_morphology(5.7, n_Ranvier=21)
         assert morph.n_Ranvier == 21
 
+    def test_axon_length_whole_number_of_node_steps(self):
+        """A length of 25 node steps gives 25 nodes, not 23 (rounding)."""
+        morph = AxonMorphologyMRG2002()
+        morph.update_axon_morphology(10.0, axon_length=25 * 1.15)
+        assert morph.n_Ranvier == 25
+
     def test_update_axon_morphology_large_fiber(self):
         """Test morphology update for large fiber (>= 5.7 um)."""
         morph = AxonMorphologyMRG2002()

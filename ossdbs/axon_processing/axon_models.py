@@ -50,16 +50,17 @@ class AxonMorphology(ABC):
 
     @property
     def axon_length(self):
-        """Length of axon."""
-        return self._axon_length
+        """Length of axon, from the first to the last node of Ranvier."""
+        return (self.n_Ranvier - 1) * self.node_step
 
     @axon_length.setter
     def axon_length(self, value):
-        self._axon_length = value
-        expected_n_Ranvier = int(value / self.node_step)
-        if not self.n_Ranvier == expected_n_Ranvier:
-            # Updating number of Ranviers to match axon length
-            self.n_Ranvier = expected_n_Ranvier
+        """Set the number of nodes of Ranvier from a length.
+
+        One node per node step that fits into the length, made odd. The small
+        tolerance stops rounding errors from losing a node step.
+        """
+        self.n_Ranvier = int(value / self.node_step + 1e-9)
 
     @property
     def n_Ranvier(self):
@@ -71,8 +72,6 @@ class AxonMorphology(ABC):
         # must be an odd number!
         if value % 2 == 0:
             value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
         self._n_Ranvier = value
 
     @property
@@ -211,12 +210,7 @@ class AxonMorphologyMRG2002(AxonMorphology):
     @AxonMorphology.n_Ranvier.setter
     def n_Ranvier(self, value):
         """Nodes of Ranvier."""
-        # must be an odd number!
-        if value % 2 == 0:
-            value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
-        self._n_Ranvier = value
+        AxonMorphology.n_Ranvier.fset(self, value)
         # MRG2002 specific code
         self.n_para1 = (self.para1_nodes * self.n_Ranvier - 1) / (21 - 1)
         self.n_para2 = (self.para2_nodes * self.n_Ranvier - 1) / (21 - 1)
