@@ -11,8 +11,8 @@ def main() -> None:
     """Run the bundled MRG2002 PAM example."""
     ossdbs.set_logger(level=logging.INFO)
 
-    base_dir = Path(__file__).resolve().parent.parent
-    pathway_file = Path(__file__).resolve().parent / "Allocated_axons_parameters.json"
+    base_dir = Path(__file__).resolve().parent
+    pathway_file = base_dir / "Allocated_axons_parameters.json"
     time_domain_solution = base_dir / "Results_rh" / "oss_time_result_PAM.h5"
     with open(pathway_file) as fp:
         pathways_dict = json.load(fp)
@@ -22,7 +22,7 @@ def main() -> None:
     if "MRG2002" in model_type:
         downsampled = model_type == "MRG2002_DS"
         test = ossdbs.axon_processing.MRG2002(
-            pathways_dict, str(Path(__file__).resolve().parent / "pam_results")
+            pathways_dict, str(base_dir / "pam_results")
         )
         print("Model is downsampled: ", downsampled)
         test.downsampled = downsampled

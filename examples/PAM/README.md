@@ -23,9 +23,8 @@ The input formats are described in the documentation page *Axon models*
   (`../ConvergenceStudy/PAM/segmask.nii.gz`) are those of the convergence
   study.
 - `NEURON_Test/`, `NEURON_McNeal_Test/`: stage 3 as Python scripts
-- `NEURON_MRG_Test/`: stage 3 with the MRG2002 model. It needs axons
-  allocated for MRG2002; with the bundled McNeal1976 axons it stops with a
-  message saying so.
+- `NEURON_MRG_Test/`: all three stages with the MRG2002 model, on the same
+  three pathways (see below)
 
 ## Prerequisites
 
@@ -81,3 +80,30 @@ same from Python and write their results to `pam_results` in their folder:
 ```
 uv run python NEURON_McNeal_Test/test.py
 ```
+
+## All stages with the MRG2002 model
+
+An axon model needs axons allocated for it: an MRG2002 axon of 3.0 um with
+23 nodes of Ranvier has 177 points, a McNeal1976 axon 45. Simulating axons
+allocated for another model stops with a message saying so.
+`NEURON_MRG_Test` therefore allocates its own axons. From
+`examples/PAM/NEURON_MRG_Test`:
+
+```
+uv run bash test.sh
+```
+
+This runs
+
+1. `make_fibers.py`: every fourth of the bundled McNeal1976 axons becomes a
+   fiber (`fibers.mat`). Fewer axons keep the memory of the field
+   computation at that of the McNeal1976 example (about 5 GB); it grows with
+   the number of points.
+2. `prepareaxonmodel . --hemi_side 0 --description_file allocation.json`:
+   MRG2002 axons (3.0 um, 6.5 mm, which gives 23 nodes of Ranvier) are
+   centered on the active contacts 2 to 4.
+3. `ossdbs oss_dbs_parameters.json`: the field along these axons
+   (`Results_rh`).
+4. `python test.py`: the NEURON simulation (`pam_results`).
+
+It takes about a minute.
