@@ -783,6 +783,7 @@ class MRG2002(NeuronSimulator):
             "paraD1",
             "paraD2",
             "deltax",
+            "interlength",
             "nl",
             "steps_per_ms",
         ]
@@ -807,16 +808,11 @@ class MRG2002(NeuronSimulator):
     def modify_hoc_file(self, nRanvier, stepsPerMs, axon_morphology):
         """Update parameters in the hoc file."""
         fiber_diam = axon_morphology.fiber_diam
-        if fiber_diam >= 5.7:
-            axoninter = (nRanvier - 1) * 6
-        else:
-            axoninter = (nRanvier - 1) * 3
-
         parameters_dict = {
             "axonnodes": nRanvier,
             "paranodes1": axon_morphology.n_para1,
             "paranodes2": axon_morphology.n_para2,
-            "axoninter": axoninter,
+            "axoninter": (nRanvier - 1) * axon_morphology.n_inter,
             "axontotal": axon_morphology.n_segments,
             "v_init": self._v_init,
             "fiberD": fiber_diam,
@@ -828,6 +824,7 @@ class MRG2002(NeuronSimulator):
             "paraD1": axon_morphology.para1_d,
             "paraD2": axon_morphology.para2_d,
             "deltax": axon_morphology.node_step * 1e3,
+            "interlength": axon_morphology.inter_length * 1e3,
             "nl": axon_morphology.lamellas,
             "steps_per_ms": stepsPerMs,
         }
@@ -888,11 +885,7 @@ class MRG2002(NeuronSimulator):
             # node -- -- intern -- -- -- -- intern -- -- node ->
             # ruff: noqa: E501
             # node-para1-para2-intern-intern-intern-intern-intern-intern-para2-para1-node
-            internodal_length = (
-                axon_morphology.node_step
-                - axon_morphology.ranvier_length
-                - (axon_morphology.para2_length + axon_morphology.para1_length) * 2.0
-            ) / 6.0
+            internodal_length = axon_morphology.inter_length
             dist_node_internode = (
                 (axon_morphology.ranvier_length + internodal_length) * 0.5
                 + axon_morphology.para1_length
@@ -909,8 +902,10 @@ class MRG2002(NeuronSimulator):
                 * 0.5
                 / dist_node_internode
             )
-            ratio_3 = internodal_length / dist_node_internode
-            ratio_4 = ratio_3 + internodal_length / dist_node_internode
+            # the four inner STIN lie between the first and the last STIN,
+            # which are five STIN lengths apart
+            ratio_3 = 1.0 / 5.0
+            ratio_4 = 2.0 / 5.0
 
             # now interpolate to the rest
             list_interp = [
@@ -968,11 +963,7 @@ class MRG2002(NeuronSimulator):
 
             # node -- -- -- internodal -- -- -- node  ->  node-para1-para2-intern-intern-intern-para2-para1-node
             dist_node_internode = axon_morphology.node_step / 2.0
-            internodal_length = (
-                axon_morphology.node_step
-                - axon_morphology.ranvier_length
-                - (axon_morphology.para2_length + axon_morphology.para1_length) * 2
-            ) / 3.0
+            internodal_length = axon_morphology.inter_length
             ratio_1 = (
                 (axon_morphology.ranvier_length + axon_morphology.para1_length)
                 * 0.5

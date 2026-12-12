@@ -64,6 +64,9 @@ axonD=2.1
 paraD1=1.52
 paraD2=2.1
 deltax=278.0
+// length of one STIN compartment, set by OSS-DBS:
+// (deltax-nodelength-(2*paralength1)-(2*paralength2))/(axoninter/(axonnodes-1))
+interlength=79.0
 nl=43
 	//fiberD=16.0	
 	//paralength1=3.0
@@ -101,7 +104,6 @@ proc dependent_var() {
 	Rpn1=(rhoa*.01)/(PI*((((paraD1/2)+space_p1)^2)-((paraD1/2)^2)))
 	Rpn2=(rhoa*.01)/(PI*((((paraD2/2)+space_p2)^2)-((paraD2/2)^2)))
 	Rpx=(rhoa*.01)/(PI*((((axonD/2)+space_i)^2)-((axonD/2)^2)))
-	interlength=(deltax-nodelength-(2*paralength1)-(2*paralength2))/6
     }
 dependent_var()
     

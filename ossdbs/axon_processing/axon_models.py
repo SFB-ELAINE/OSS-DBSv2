@@ -312,13 +312,14 @@ class AxonMorphologyMRG2002(AxonMorphology):
 
         self.n_comp = self.get_n_comp(self.downsampled)
 
-        tmp_inter_length = (
-            self.node_step - 2 * self.para1_length - 2 * self.para2_length * 2
-        )
-        if self.fiber_diam >= 5.7:
-            self.inter_length = tmp_inter_length / 6
-        else:
-            self.inter_length = tmp_inter_length / 3
+        # node - MYSA - FLUT - n_inter * STIN - FLUT - MYSA - node
+        self.n_inter = self.inter_nodes // (self.ranvier_nodes - 1)
+        self.inter_length = (
+            self.node_step
+            - self.ranvier_length
+            - 2 * self.para1_length
+            - 2 * self.para2_length
+        ) / self.n_inter
         # check what was provided, axon_length takes precedence
         if axon_length is not None:
             self.axon_length = axon_length

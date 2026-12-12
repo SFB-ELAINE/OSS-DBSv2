@@ -957,3 +957,107 @@ class TestMRG2002Upsampling:
         # Should be upsampled to full resolution
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
+
+    @pytest.mark.parametrize(("fiber_diam", "n_seg"), [(3.0, 8), (5.7, 11)])
+    def test_linear_potential_is_kept(self, fiber_diam, n_seg):
+        """A potential linear along the axon stays linear when upsampled."""
+        from ossdbs.axon_processing.axon_models import AxonMorphologyMRG2002
+        from ossdbs.axon_processing.neuron_model import MRG2002
+
+        n_ranvier = 5
+        full = AxonMorphologyMRG2002(downsampled=False)
+        full.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+        downsampled = AxonMorphologyMRG2002(downsampled=True)
+        downsampled.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+
+        def positions(morphology):
+            local = np.concatenate([[0.0], morphology.get_local_compartment_coords()])
+            return np.concatenate(
+                [local + k * morphology.node_step for k in range(n_ranvier - 1)]
+                + [[(n_ranvier - 1) * morphology.node_step]]
+            )
+
+        upsampled = MRG2002.upsample_voltage(
+            None, positions(downsampled)[:, None], fiber_diam, full
+        )
+        assert upsampled.shape == (full.n_segments, 1)
+        np.testing.assert_allclose(upsampled[:, 0], positions(full), atol=1e-12)
+
+
+# Prints the path distance (um) from the center of the first node to the
+# center of each compartment that receives a potential, in the order in which
+# OSS-DBS feeds the potentials (see stimul() in axon4pyfull.hoc). Runs in its
+# own process because a hoc file can be loaded only once.
+_MRG2002_POSITIONS_SCRIPT = """
+import json, os, sys
+import neuron
+from neuron import h
+workdir = sys.argv[1]
+neuron.load_mechanisms(workdir)
+h.load_file(os.path.join(workdir, "axon4pyfull.hoc"))
+h.deletenodes(); h.createnodes(); h.dependent_var(); h.initialize()
+nmysa, nflut, nstin = int(h.nmysa), int(h.nflut), int(h.nstin)
+sections = []
+for i in range(int(h.axonnodes) - 1):
+    sections += [h.node[i], h.MYSA[nmysa * i], h.FLUT[nflut * i]]
+    sections += [h.STIN[nstin * i + j] for j in range(nstin)]
+    sections += [h.FLUT[nflut * i + 1], h.MYSA[nmysa * i + 1]]
+sections.append(h.node[int(h.axonnodes) - 1])
+h.distance(0, 0.5, sec=h.node[0])
+n_sections = sum(1 for _ in h.allsec())
+print(json.dumps({
+    "positions": [h.distance(1, 0.5, sec=s) for s in sections],
+    "n_sections": n_sections,
+}))
+"""
+
+
+class TestMRG2002Geometry:
+    """The NEURON cell must match the compartment positions of the morphology."""
+
+    @requires_neuron
+    @pytest.mark.parametrize("fiber_diam", [2.0, 3.0, 5.7, 10.0])
+    def test_compartment_positions(self, tmp_path, fiber_diam):
+        """Potentials are sampled where NEURON has the compartments."""
+        import json
+
+        from ossdbs.axon_processing.axon_models import AxonMorphologyMRG2002
+        from ossdbs.axon_processing.neuron_model import MRG2002
+
+        n_ranvier = 5
+        pathways_dict = {
+            "Axon_Model_Type": "MRG2002",
+            "connectome_name": "test",
+            "axon_diams": [fiber_diam],
+            "n_Ranvier": [n_ranvier],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        output_path = str(tmp_path / "output")
+        os.makedirs(output_path)
+        simulator = MRG2002(pathways_dict, output_path)
+        morphology = AxonMorphologyMRG2002()
+        morphology.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+        simulator.modify_hoc_file(n_ranvier, 1000, morphology)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _MRG2002_POSITIONS_SCRIPT,
+                simulator._neuron_workdir,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cell = json.loads(result.stdout.strip().splitlines()[-1])
+
+        local = np.concatenate([[0.0], morphology.get_local_compartment_coords()])
+        expected = np.concatenate(
+            [local + k * morphology.node_step for k in range(n_ranvier - 1)]
+            + [[(n_ranvier - 1) * morphology.node_step]]
+        )
+        # every section is part of the cable and receives a potential
+        assert cell["n_sections"] == morphology.n_segments
+        np.testing.assert_allclose(cell["positions"], expected * 1e3, atol=1e-6)
