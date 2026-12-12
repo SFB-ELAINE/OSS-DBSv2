@@ -13,7 +13,7 @@ from scipy.io import savemat
 TIP = np.array([12.956, -9.902, -12.017])
 AXIS = np.array([0.243, 0.179, 0.953])
 AXIS /= np.linalg.norm(AXIS)
-CONTACT_2 = TIP + 2.75 * AXIS  # center of the second contact
+CONTACT_2 = TIP + 4.25 * AXIS  # center of the second contact
 
 
 def pathway(direction, n_fibers=20, length=40.0, step=0.5, seed=0):
