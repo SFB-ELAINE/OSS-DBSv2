@@ -69,16 +69,18 @@ class AxonMorphology(ABC):
 
     @property
     def axon_length(self):
-        """Length of axon."""
-        return self._axon_length
+        """Length of axon, from the first to the last node of Ranvier."""
+        return (self.n_Ranvier - 1) * self.node_step
 
     @axon_length.setter
     def axon_length(self, value):
-        self._axon_length = value
-        expected_n_Ranvier = int(value / self.node_step)
-        if not self.n_Ranvier == expected_n_Ranvier:
-            # Updating number of Ranviers to match axon length
-            self.n_Ranvier = expected_n_Ranvier
+        """Set the number of nodes of Ranvier from a length.
+
+        One node of Ranvier is placed per node step that fits into the length,
+        reduced to an odd number. The tolerance keeps a length that is a whole
+        number of node steps from losing a step to rounding.
+        """
+        self.n_Ranvier = math.floor(value / self.node_step + 1e-9)
 
     @property
     def n_Ranvier(self):
@@ -88,10 +90,14 @@ class AxonMorphology(ABC):
     @n_Ranvier.setter
     def n_Ranvier(self, value: int):
         # must be an odd number!
+        value = int(value)
         if value % 2 == 0:
             value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
+        if value < 3:
+            raise ValueError(
+                "An axon needs at least 3 nodes of Ranvier, i.e. a length of at "
+                f"least {3 * self.node_step:g} mm."
+            )
         self._n_Ranvier = value
 
     @property
@@ -230,15 +236,11 @@ class AxonMorphologyMRG2002(AxonMorphology):
     @AxonMorphology.n_Ranvier.setter
     def n_Ranvier(self, value):
         """Nodes of Ranvier."""
-        # must be an odd number!
-        if value % 2 == 0:
-            value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
-        self._n_Ranvier = value
-        # MRG2002 specific code
-        self.n_para1 = (self.para1_nodes * self.n_Ranvier - 1) / (21 - 1)
-        self.n_para2 = (self.para2_nodes * self.n_Ranvier - 1) / (21 - 1)
+        AxonMorphology.n_Ranvier.fset(self, value)
+        # MRG2002 specific code: the paranodal compartments of all internodes
+        n_internodes = self.n_Ranvier - 1
+        self.n_para1 = self.para1_nodes * n_internodes // (self.ranvier_nodes - 1)
+        self.n_para2 = self.para2_nodes * n_internodes // (self.ranvier_nodes - 1)
 
     def get_n_comp(self, downsampled):
         """Get number of compartments depending on sampling."""

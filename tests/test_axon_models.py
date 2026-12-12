@@ -56,6 +56,31 @@ class TestAxonMorphologyMRG2002:
         morph.update_axon_morphology(5.7, n_Ranvier=21)
         assert morph.n_Ranvier == 21
 
+    def test_paranodes_two_per_internode(self):
+        """MYSA and FLUT: two compartments per internode, as in the template."""
+        morph = AxonMorphologyMRG2002()
+        morph.update_axon_morphology(3.0, n_Ranvier=23)
+        assert morph.n_para1 == 44
+        assert morph.n_para2 == 44
+
+    def test_axon_length_with_n_ranvier(self):
+        """The length is defined when the nodes of Ranvier are given."""
+        morph = AxonMorphologyMRG2002()
+        morph.update_axon_morphology(3.0, n_Ranvier=23)
+        assert morph.axon_length == pytest.approx(22 * 0.278)
+
+    def test_axon_length_whole_number_of_node_steps(self):
+        """A length of 25 node steps gives 25 nodes, not 23 (rounding)."""
+        morph = AxonMorphologyMRG2002()
+        morph.update_axon_morphology(10.0, axon_length=25 * 1.15)
+        assert morph.n_Ranvier == 25
+
+    def test_axon_too_short(self):
+        """Fewer than 3 nodes of Ranvier are refused."""
+        morph = AxonMorphologyMRG2002()
+        with pytest.raises(ValueError, match="at least 3 nodes of Ranvier"):
+            morph.update_axon_morphology(5.7, axon_length=1.2)
+
     def test_update_axon_morphology_large_fiber(self):
         """Test morphology update for large fiber (>= 5.7 um)."""
         morph = AxonMorphologyMRG2002()
@@ -213,6 +238,16 @@ class TestAxonMorphologyMcNeal1976:
         assert morph.n_comp == 2
         # n_segments = (n_Ranvier - 1) * n_comp + 1
         assert morph.n_segments == (21 - 1) * 2 + 1  # 41
+
+    @pytest.mark.parametrize(
+        ("axon_length", "n_ranvier"), [(15.0, 25), (9.0, 15), (14.9, 23)]
+    )
+    def test_n_ranvier_from_axon_length(self, axon_length, n_ranvier):
+        """One node per node step (0.6 mm at 3 um), reduced to an odd number."""
+        morph = AxonMorphologyMcNeal1976()
+        morph.update_axon_morphology(3.0, axon_length=axon_length)
+        assert morph.n_Ranvier == n_ranvier
+        assert morph.axon_length == pytest.approx((n_ranvier - 1) * 0.6)
 
     def test_get_local_compartment_coords(self):
         """Test local coords for McNeal1976."""
