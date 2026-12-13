@@ -134,7 +134,10 @@ Point models and post-processing
 
 - ``Lattice`` evaluates the field on a regular grid and can be used for VTA-like
   analyses
-- ``Pathway`` activates pathway-based analysis when tract data are available
+- ``Pathway`` activates pathway-based analysis when tract data are available.
+  ``SimulateAxonsInEncapsulationLayer`` (default ``true``) sets whether axons
+  with points in the encapsulation layer are simulated; if ``false``, they get
+  status ``-1`` and are skipped; see :doc:`brain_geometry`
 
 These options are often disabled for a first validation run and enabled later
 once the core volume conductor setup is working as expected.

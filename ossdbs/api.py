@@ -327,7 +327,16 @@ def generate_point_models(settings: dict):
         file_name = settings["PointModel"]["Pathway"]["FileName"]
         _logger.info(f"Import neuron geometries stored in {file_name}")
         export_field = settings["PointModel"]["Pathway"]["ExportField"]
-        point_models.append(Pathway(file_name, export_field=export_field))
+        simulate_encap = settings["PointModel"]["Pathway"][
+            "SimulateAxonsInEncapsulationLayer"
+        ]
+        point_models.append(
+            Pathway(
+                file_name,
+                export_field=export_field,
+                simulate_axons_in_encap=simulate_encap,
+            )
+        )
     if settings["PointModel"]["Lattice"]["Active"]:
         shape_par = settings["PointModel"]["Lattice"]["Shape"]
         shape = shape_par["x"], shape_par["y"], shape_par["z"]

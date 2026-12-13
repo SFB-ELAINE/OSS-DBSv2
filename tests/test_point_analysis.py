@@ -12,6 +12,34 @@ from ossdbs.utils.settings import Settings
 from .test_fem import geometry_fixture, mri_fixture, settings_fixture
 
 
+def test_points_in_encapsulation_layer_match_numbered_region():
+    """The layer is named EncapsulationLayer_<n>; the region key is a regex."""
+    # the modules ossdbs imported: test_leaddbsinterface mocks them in sys.modules
+    from ossdbs.electrodes.electrode_model_template import occ
+    from ossdbs.point_analysis.point_model import ngsolve
+
+    layer = occ.Box((0, 0, 0), (1, 1, 1))
+    layer.mat("EncapsulationLayer_1")
+    brain = occ.Box((1, 0, 0), (2, 1, 1))
+    brain.mat("Brain")
+    geometry = occ.OCCGeometry(occ.Glue([layer, brain]))
+    ngmesh = ngsolve.Mesh(geometry.GenerateMesh(maxh=0.5))
+
+    class FakeMesh:
+        ngsolvemesh = ngmesh
+
+        @staticmethod
+        def locate_points(points):
+            return ngmesh(points[:, 0], points[:, 1], points[:, 2])
+
+    model = Lattice(
+        shape=(2, 1, 1), center=(1, 0.5, 0.5), distance=1, direction=(0, 0, 1)
+    )
+    model._lattice = np.array([[0.5, 0.5, 0.5], [1.5, 0.5, 0.5]])
+    inside = model.get_points_in_encapsulation_layer(FakeMesh())
+    np.testing.assert_array_equal(np.ravel(inside), [True, False])
+
+
 # ruff: noqa: F811
 @pytest.fixture
 def mesh_fixture(geometry_fixture, settings_fixture):

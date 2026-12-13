@@ -107,7 +107,12 @@ class Settings:
             "AbsoluteTolerance": 1e-8,
         },
         "PointModel": {
-            "Pathway": {"Active": False, "FileName": "", "ExportField": False},
+            "Pathway": {
+                "Active": False,
+                "FileName": "",
+                "ExportField": False,
+                "SimulateAxonsInEncapsulationLayer": True,
+            },
             "Lattice": {
                 "Active": False,
                 "Center": {"x[mm]": 0, "y[mm]": 0, "z[mm]": 0},
