@@ -5,8 +5,10 @@ Tests cover the AxonMorphology classes and AxonModels class.
 
 import json
 
+import h5py
 import numpy as np
 import pytest
+import scipy.io
 
 # do not test if neuron is not installed
 pytest.importorskip("neuron")
@@ -16,6 +18,7 @@ from ossdbs.axon_processing.axon_models import (
     AxonMorphologyMcNeal1976,
     AxonMorphologyMRG2002,
 )
+from ossdbs.axon_processing.fibers import AxonInputError
 
 
 class TestAxonMorphologyMRG2002:
@@ -478,3 +481,154 @@ class TestSelectAxonMorphologyModel:
         morph = model._select_axon_morphology_model()
 
         assert isinstance(morph, AxonMorphologyMcNeal1976)
+
+
+def _straight_fibers(x_offsets, length=30.0, step=0.5, ids=None):
+    """Lead-DBS fields for straight fibers along z, centered at z=0."""
+    n_points = int(length / step) + 1
+    z = np.linspace(-length / 2, length / 2, n_points)
+    if ids is None:
+        ids = np.arange(1, len(x_offsets) + 1)
+    points = [
+        np.column_stack([np.full(n_points, x), np.zeros(n_points), z])
+        for x in x_offsets
+    ]
+    idx = np.full(len(x_offsets), n_points)
+    fibers = np.column_stack([np.vstack(points), np.repeat(ids, idx)])
+    return {"fibers": fibers, "idx": idx[:, None], "origNum": 10 * len(x_offsets)}
+
+
+class TestConvertFibersToAxons:
+    """End-to-end tests for AxonModels.convert_fibers_to_axons."""
+
+    def _run(self, tmp_path, **config):
+        settings = {
+            "axon_diams_all": [3.0],
+            "axon_lengths_all": [10.0],
+            "centering_coordinates": [[0.0, 0.0, 0.0]],
+            "axon_model": "McNeal1976",
+            "combined_h5_file": str(tmp_path / "Allocated_axons.h5"),
+        }
+        settings.update(config)
+        config_file = tmp_path / "config.json"
+        config_file.write_text(json.dumps(settings))
+        model = AxonModels(str(tmp_path), 0, str(config_file))
+        model.convert_fibers_to_axons()
+        return json.loads((tmp_path / "Allocated_axons_parameters.json").read_text())
+
+    def test_single_pathway(self, tmp_path):
+        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0, 1.0, 2.0]))
+
+        params = self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
+
+        assert params["N_seeded_neurons"] == [3]
+        assert params["N_orig_neurons"] == [30]
+        with h5py.File(tmp_path / "Allocated_axons.h5") as file:
+            assert list(file) == ["tract"]
+            assert sorted(file["tract"]) == ["axon0", "axon1", "axon2"]
+            assert [file["tract"][f"axon{i}"].attrs["inx"] for i in range(3)] == [
+                1,
+                2,
+                3,
+            ]
+
+    def test_multiple_pathways_in_one_file(self, tmp_path):
+        scipy.io.savemat(
+            tmp_path / "tracts.mat",
+            {
+                "DRTT": _straight_fibers([0.0, 1.0]),
+                "BA6": _straight_fibers([2.0]),
+                "empty": {"fibers": np.empty((0, 0)), "idx": np.empty((0, 0))},
+            },
+        )
+
+        params = self._run(
+            tmp_path,
+            pathway_mat_file=[str(tmp_path / "tracts.mat")],
+            projection_names=["DRTT", "empty", "BA6"],
+            axon_diams_all=[3.0, 3.0, 5.7],
+            axon_lengths_all=[10.0, 10.0, 15.0],
+            connectome_name="Multi-Tract: Test",
+        )
+
+        # the empty pathway is left out
+        assert params["N_seeded_neurons"] == [2, 1]
+        assert params["axon_diams"] == [3.0, 5.7]
+        with h5py.File(tmp_path / "Allocated_axons.h5") as file:
+            assert sorted(file) == ["BA6", "DRTT"]
+
+    def test_one_file_per_pathway(self, tmp_path):
+        scipy.io.savemat(tmp_path / "a.mat", _straight_fibers([0.0, 1.0]))
+        scipy.io.savemat(tmp_path / "b.mat", _straight_fibers([2.0]))
+
+        params = self._run(
+            tmp_path,
+            pathway_mat_file=[str(tmp_path / "a.mat"), str(tmp_path / "b.mat")],
+            axon_diams_all=[3.0, 3.0],
+            axon_lengths_all=[10.0, 10.0],
+        )
+
+        assert params["N_seeded_neurons"] == [2, 1]
+        with h5py.File(tmp_path / "Allocated_axons.h5") as file:
+            assert sorted(file) == ["a", "b"]
+
+    def test_short_fibers_skipped_and_ids_kept(self, tmp_path):
+        fields = _straight_fibers([0.0, 1.0, 2.0], ids=[4, 7, 9])
+        # shorten the middle fiber to 5 mm, shorter than the 10 mm axon
+        n_points = int(fields["idx"][0, 0])
+        keep = np.ones(len(fields["fibers"]), dtype=bool)
+        keep[n_points + 11 : 2 * n_points] = False
+        fields["fibers"] = fields["fibers"][keep]
+        fields["idx"][1, 0] = 11
+        scipy.io.savemat(tmp_path / "tract.mat", fields)
+
+        params = self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
+
+        assert params["N_seeded_neurons"] == [2]
+        with h5py.File(tmp_path / "Allocated_axons.h5") as file:
+            assert [file["tract"][f"axon{i}"].attrs["inx"] for i in range(2)] == [
+                4,
+                9,
+            ]
+
+    def test_rerun_overwrites_output(self, tmp_path):
+        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0, 1.0]))
+
+        self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
+        params = self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
+
+        assert params["N_seeded_neurons"] == [2]
+        with h5py.File(tmp_path / "Allocated_axons.h5") as file:
+            assert sorted(file["tract"]) == ["axon0", "axon1"]
+
+    def test_invalid_fiber_file_writes_nothing(self, tmp_path):
+        fields = _straight_fibers([0.0])
+        del fields["idx"]
+        scipy.io.savemat(tmp_path / "tract.mat", fields)
+
+        with pytest.raises(AxonInputError, match="'idx'"):
+            self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
+        assert not (tmp_path / "Allocated_axons.h5").exists()
+
+    def test_number_of_files_must_match_pathways(self, tmp_path):
+        for name in ("a", "b"):
+            scipy.io.savemat(tmp_path / f"{name}.mat", _straight_fibers([0.0]))
+
+        with pytest.raises(AxonInputError, match="one file per pathway"):
+            self._run(
+                tmp_path,
+                pathway_mat_file=[str(tmp_path / "a.mat"), str(tmp_path / "b.mat")],
+                projection_names=["a", "b", "c"],
+                axon_diams_all=[3.0, 3.0, 3.0],
+                axon_lengths_all=[10.0, 10.0, 10.0],
+            )
+
+    def test_one_diameter_per_pathway_required(self, tmp_path):
+        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0]))
+
+        with pytest.raises(AxonInputError, match="One diameter and one length"):
+            self._run(
+                tmp_path,
+                pathway_mat_file=[str(tmp_path / "tract.mat")],
+                axon_diams_all=[3.0, 5.7],
+            )
