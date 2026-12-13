@@ -17,6 +17,8 @@ from ossdbs.axon_processing.axon_models import (
     AxonMorphologyMRG2002,
 )
 
+from .leaddbs_files import write_oss_dbs_parameters
+
 
 class TestAxonMorphologyMRG2002:
     """Tests for AxonMorphologyMRG2002 class."""
@@ -376,6 +378,26 @@ class TestAxonModelsInit:
 
         with pytest.raises(NotImplementedError, match="Unsupported input format"):
             AxonModels(str(tmp_path), 0, str(txt_file))
+
+
+class TestImportLeadDBSStimSets:
+    """Tests for the StimSets protocols read with oss-dbs_parameters.mat."""
+
+    @pytest.mark.parametrize("n_protocols", [1, 2])
+    def test_active_contacts_of_all_protocols(self, tmp_path, n_protocols):
+        contacts = write_oss_dbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "Multi-Tract: A", ["a"], True
+        )
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        rows = ["nan,-1.0,0.0", "0.0,0.0,2.0"][:n_protocols]
+        (tmp_path / "OSS_sim_files_rh" / "Current_protocols_0.csv").write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        active = [1] if n_protocols == 1 else [1, 2]
+        assert len(model.centering_coordinates) == len(active)
+        for coords, i in zip(model.centering_coordinates, active, strict=True):
+            assert list(coords) == list(contacts[i])
 
 
 class TestCombinedH5File:

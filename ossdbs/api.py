@@ -714,11 +714,14 @@ def run_PAM(settings):
 
         if settings["StimSets"]["StimSetsFile"] is not None:
             _logger.info("Load current vectors form file.")
-            stim_protocols = np.genfromtxt(
-                settings["StimSets"]["StimSetsFile"],
-                dtype=float,
-                delimiter=",",
-                names=True,
+            # atleast_1d: a single protocol row gives a 0-d array
+            stim_protocols = np.atleast_1d(
+                np.genfromtxt(
+                    settings["StimSets"]["StimSetsFile"],
+                    dtype=float,
+                    delimiter=",",
+                    names=True,
+                )
             )
             n_stim_protocols = stim_protocols.shape[0]
             n_contacts = len(list(stim_protocols[0]))
