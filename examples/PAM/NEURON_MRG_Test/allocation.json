@@ -1,0 +1,14 @@
+{
+    "pathway_mat_file": ["fibers.mat"],
+    "projection_names": ["BA6", "BA8", "DRTT_v1"],
+    "axon_diams_all": [3.0, 3.0, 3.0],
+    "axon_lengths_all": [6.5, 6.5, 6.5],
+    "centering_coordinates": [
+        [13.989, -9.141, -7.965],
+        [14.475, -8.783, -6.059],
+        [14.961, -8.425, -4.152]
+    ],
+    "axon_model": "MRG2002",
+    "combined_h5_file": "Allocated_axons.h5",
+    "connectome_name": "Multi-Tract: DTA_DS"
+}
