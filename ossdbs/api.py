@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import importlib
-import json
 import logging
 import os
 
@@ -694,6 +693,7 @@ def run_PAM(settings):
     if not PAM_AVAILABLE:
         raise RuntimeError("PAM not available! Please install NEURON!")
     from ossdbs.axon_processing import get_neuron_model
+    from ossdbs.axon_processing.allocated_axons import read_axon_parameters
 
     _logger.info("Running PAM")
     pathway_file = settings["PathwayFile"]
@@ -701,8 +701,7 @@ def run_PAM(settings):
     time_domain_solution = os.path.join(
         settings["OutputPath"], "oss_time_result_PAM.h5"
     )
-    with open(pathway_file) as fp:
-        pathways_dict = json.load(fp)
+    pathways_dict = read_axon_parameters(pathway_file)
 
     model_type = pathways_dict["Axon_Model_Type"]
     neuron_model = get_neuron_model(model_type, pathways_dict, pathway_solution_dir)
@@ -714,11 +713,14 @@ def run_PAM(settings):
 
         if settings["StimSets"]["StimSetsFile"] is not None:
             _logger.info("Load current vectors form file.")
-            stim_protocols = np.genfromtxt(
-                settings["StimSets"]["StimSetsFile"],
-                dtype=float,
-                delimiter=",",
-                names=True,
+            # atleast_1d: for a single protocol, genfromtxt returns a 0-d array
+            stim_protocols = np.atleast_1d(
+                np.genfromtxt(
+                    settings["StimSets"]["StimSetsFile"],
+                    dtype=float,
+                    delimiter=",",
+                    names=True,
+                )
             )
             n_stim_protocols = stim_protocols.shape[0]
             n_contacts = len(list(stim_protocols[0]))

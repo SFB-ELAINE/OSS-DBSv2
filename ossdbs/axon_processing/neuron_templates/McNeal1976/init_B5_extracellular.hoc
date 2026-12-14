@@ -17,7 +17,7 @@ RHOE = 300 // extracellular resistivity in ohm cm
 ///// assuming extracellular medium is perfect conductor
 
 // load_file("axon10.hoc") // external diameter is 10 um
-{load_file("axon5.hoc")} // external diameter is 5 um
+{load_file("axon5.hoc")} // fiber diameter DIAM is set by OSS-DBS
 
 v_init=-70.0
 // actual resting potential is closer to -69.77 mV

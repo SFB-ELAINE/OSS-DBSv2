@@ -19,6 +19,10 @@ This model has a simpler structure and less parameters.
 
 The axon morphology is implemented in `axon_models.py`.
 There, the conversion from fibers is done.
+The inputs are read and validated in `fibers.py` (fiber files)
+and `allocation_config.py` (allocation settings from Lead-DBS
+or a custom JSON file). Both formats are specified in the
+documentation page *Axon models* (`docs/axon_models.rst`).
 Also, all toolsets to update the parameters when estimating
 PAM or VTA are implemented.
 

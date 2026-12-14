@@ -6,7 +6,7 @@
     },
     "Electrodes": [
         {
-            "Name": "",
+            "Name": "Medtronic3389",
             "Rotation[Degrees]": 0.15176099498051523,
             "Direction": {
                 "x[mm]": 0.243212532381621,
@@ -65,7 +65,7 @@
         {"Name": "BrainSurface", "Active": true, "Current[A]": 0.0, "Voltage[V]": 0.0}
     ],
     "MaterialDistribution": {
-        "MRIPath": "segmask.nii.gz",
+        "MRIPath": "../../ConvergenceStudy/PAM/segmask.nii.gz",
         "MRIMapping": {
             "Blood": 4,
             "Gray matter": 1,

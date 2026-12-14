@@ -8,6 +8,7 @@ if the NEURON compiler (nrnivmodl/mknrndll) is not available.
 import importlib.util
 import multiprocessing as mp
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -209,6 +210,28 @@ class TestNeuronSimulatorInit:
         assert simulator._v_init == -80.0
         assert simulator.connectome_name == "test_connectome"
         assert os.path.isdir(simulator._neuron_workdir)
+
+    def test_failed_compilation_raises(self, tmp_path, monkeypatch):
+        """A failing NEURON compiler stops the run with a clear message."""
+        from ossdbs.axon_processing import neuron_model
+
+        pathways_dict = {
+            "Axon_Model_Type": "McNeal1976",
+            "connectome_name": "test",
+            "axon_diams": [3.0],
+            "n_Ranvier": [5],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        simulator = neuron_model.McNeal1976(pathways_dict, str(tmp_path))
+        monkeypatch.setattr(
+            neuron_model.subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(args, 1),
+        )
+
+        with pytest.raises(RuntimeError, match="Compiling the NEURON mechanisms"):
+            simulator.compile_neuron_files()
 
     @requires_neuron
     def test_mcneal1976_init(self, tmp_path):
@@ -957,3 +980,269 @@ class TestMRG2002Upsampling:
         # Should be upsampled to full resolution
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
+
+    @pytest.mark.parametrize("fiber_diam", [3.0, 5.7])
+    def test_linear_potential_is_kept(self, fiber_diam):
+        """A potential that is linear along the axon stays linear."""
+        from ossdbs.axon_processing.axon_models import AxonMorphologyMRG2002
+        from ossdbs.axon_processing.neuron_model import MRG2002
+
+        full = AxonMorphologyMRG2002()
+        full.update_axon_morphology(fiber_diam, n_Ranvier=5)
+        downsampled = AxonMorphologyMRG2002(downsampled=True)
+        downsampled.update_axon_morphology(fiber_diam, n_Ranvier=5)
+
+        upsampled = MRG2002.upsample_voltage(
+            None, downsampled.compartment_positions()[:, None], fiber_diam, full
+        )
+        np.testing.assert_allclose(
+            upsampled[:, 0], full.compartment_positions(), atol=1e-12
+        )
+
+
+def _time_domain_solution(axon_file, td_file, n_time_steps=20):
+    """Zero potential on allocated axons, laid out as Pathway writes it."""
+    with h5py.File(axon_file) as axons, h5py.File(td_file, "w") as td:
+        td.create_dataset("TimeSteps[s]", data=np.arange(n_time_steps) * 1e-5)
+        for name in axons:
+            group = td.create_group(name)
+            group.create_dataset("Status", data=np.zeros(len(axons[name]), int))
+            for axon in axons[name]:
+                points = axons[name][axon][()]
+                sub_group = group.create_group(axon)
+                sub_group.attrs["inx"] = axons[name][axon].attrs["inx"]
+                sub_group.create_dataset("Points[mm]", data=points)
+                sub_group.create_dataset(
+                    "Potential[V]", data=np.zeros((len(points), n_time_steps))
+                )
+
+
+class TestPathwayMatching:
+    """Pathways of the solution are matched to the parameters by name."""
+
+    @pytest.fixture
+    def allocation(self, tmp_path):
+        """Two MRG2002 pathways allocated in non-alphabetical order."""
+        import json
+
+        import scipy.io
+
+        from ossdbs.axon_processing import AxonModels
+        from tests.matlab_files import straight_fibers
+
+        scipy.io.savemat(
+            tmp_path / "tracts.mat",
+            {
+                "DRTT": straight_fibers([0.0, 1.0], length=40.0),
+                "BA6": straight_fibers([2.0], length=40.0),
+            },
+        )
+        settings = {
+            "pathway_mat_file": [str(tmp_path / "tracts.mat")],
+            "projection_names": ["DRTT", "BA6"],
+            "axon_diams_all": [5.7, 3.0],
+            "axon_lengths_all": [15.0, 15.0],
+            "centering_coordinates": [[0.0, 0.0, 0.0]],
+            "axon_model": "MRG2002",
+            "combined_h5_file": str(tmp_path / "Allocated_axons.h5"),
+        }
+        (tmp_path / "settings.json").write_text(json.dumps(settings))
+        AxonModels(
+            str(tmp_path), 0, str(tmp_path / "settings.json")
+        ).convert_fibers_to_axons()
+        _time_domain_solution(tmp_path / "Allocated_axons.h5", tmp_path / "td.h5")
+        return tmp_path
+
+    @requires_neuron
+    def test_pathways_matched_by_name(self, allocation):
+        import json
+
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        assert parameters["pathway_names"] == ["DRTT", "BA6"]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        for name in ("BA6", "DRTT"):
+            status = json.loads(
+                (allocation / "pam" / f"Pathway_status_{name}.json").read_text()
+            )
+            assert status["pathway_name"] == name
+
+    @requires_neuron
+    def test_number_of_axons_must_match(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        parameters["N_seeded_neurons"] = [1, 1]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="'DRTT' has 2 axons"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )
+
+    @requires_neuron
+    def test_unknown_pathway(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        parameters["pathway_names"] = ["DRTT", "SMA"]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="Pathway 'BA6' is not in"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )
+
+    @requires_neuron
+    def test_old_parameter_file_matched_by_position(self, allocation):
+        """Files without pathway_names: lists in alphabetical pathway order."""
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        # reorder to alphabetical order (BA6, DRTT) and drop the names
+        names = parameters.pop("pathway_names")
+        for key in ("axon_diams", "n_Ranvier", "N_seeded_neurons", "N_orig_neurons"):
+            values = dict(zip(names, parameters[key], strict=True))
+            parameters[key] = [values["BA6"], values["DRTT"]]
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        assert (allocation / "pam" / "Pathway_status_BA6.json").is_file()
+        assert (allocation / "pam" / "Pathway_status_DRTT.json").is_file()
+
+    @requires_neuron
+    def test_axons_of_another_model(self, allocation):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+        from ossdbs.axon_processing.fibers import AxonInputError
+
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        # the axons were allocated for MRG2002
+        parameters["Axon_Model_Type"] = "McNeal1976"
+        simulator = get_neuron_model("McNeal1976", parameters, str(allocation / "pam"))
+
+        with pytest.raises(AxonInputError, match="allocated for another axon model"):
+            simulator.process_pathways(
+                simulator.load_solution(str(allocation / "td.h5"))
+            )
+
+    @requires_neuron
+    def test_other_node_spacing(self, allocation, caplog):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        # axons twice as long as allocated
+        with h5py.File(allocation / "td.h5", "a") as td:
+            for name, axon in td["BA6"].items():
+                if name.startswith("axon"):
+                    axon["Points[mm]"][...] *= 2
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        assert re.search(r"'BA6': .* apart, but 0\.278 mm", caplog.text)
+        assert "'DRTT'" not in caplog.text
+
+
+# Builds the cell of a NEURON template as OSS-DBS does, plays the value k + 1
+# as waveform k with the template's own stimul(), and prints, for every
+# section, the waveform it got and its distance (um) along the axon from the
+# middle of the first node. Runs in its own process: NEURON loads a hoc file
+# only once.
+_CELL_SCRIPT = """
+import json, os, sys
+import neuron
+from neuron import h
+workdir, hoc_file, extra_initialization = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+neuron.load_mechanisms(workdir)
+h.load_file(os.path.join(workdir, hoc_file))
+if extra_initialization:
+    h.deletenodes(); h.createnodes(); h.dependent_var(); h.initialize()
+for k in range(len(h.wf)):
+    h.wf[k] = h.Vector([k + 1.0] * 3)
+h.stimul()
+h.distance(0, 0.5, sec=h.node[0])
+print(json.dumps([
+    [round(sec(0.5).e_extracellular) - 1, h.distance(1, 0.5, sec=sec)]
+    for sec in h.allsec()
+]))
+"""
+
+
+class TestNeuronGeometry:
+    """The NEURON cell must have its compartments where Python has them."""
+
+    @requires_neuron
+    @pytest.mark.parametrize(
+        ("model", "fiber_diam"),
+        [("MRG2002", 3.0), ("MRG2002", 5.7), ("McNeal1976", 3.0)],
+    )
+    def test_compartment_positions(self, tmp_path, model, fiber_diam):
+        """Each potential reaches the compartment where it was computed."""
+        import json
+
+        from ossdbs.axon_processing import axon_models, neuron_model
+
+        n_ranvier = 5
+        pathways_dict = {
+            "Axon_Model_Type": model,
+            "connectome_name": "test",
+            "axon_diams": [fiber_diam],
+            "n_Ranvier": [n_ranvier],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        output_path = str(tmp_path / "output")
+        os.makedirs(output_path)
+        simulator = getattr(neuron_model, model)(pathways_dict, output_path)
+        morphology = getattr(axon_models, f"AxonMorphology{model}")()
+        morphology.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+        simulator.modify_hoc_file(n_ranvier, 1000, morphology)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _CELL_SCRIPT,
+                simulator._neuron_workdir,
+                simulator.hoc_file,
+                "1" if simulator._extra_initialization else "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        sections = json.loads(result.stdout.strip().splitlines()[-1])
+
+        # every section is part of the cable and gets exactly one potential
+        waveforms = sorted(k for k, _ in sections)
+        assert waveforms == list(range(morphology.n_segments))
+        positions = dict(sections)
+        np.testing.assert_allclose(
+            [positions[k] for k in waveforms],
+            morphology.compartment_positions() * 1e3,
+            atol=1e-6,
+        )
