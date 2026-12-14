@@ -44,6 +44,18 @@ The codebase includes morphology handling for models such as MRG2002 and
 McNeal1976, together with a neuron-simulation abstraction for running pathway
 activation analyses.
 
+The axon length sets the number of nodes of Ranvier: one node per node step
+that fits into the length, made odd. The node step is the distance between
+two nodes:
+
+- McNeal1976: 100 fiber diameters plus 2.5 um, e.g. 0.3025 mm at 3 um.
+- MRG2002: from the model parameters for the fiber diameter, e.g. 0.278 mm at
+  3 um and 0.5 mm at 5.7 um.
+
+The positions of the compartments are computed in Python, and their lengths
+are written to the NEURON templates. So NEURON has each compartment where its
+potential was computed.
+
 When to use this part of the toolbox
 ------------------------------------
 

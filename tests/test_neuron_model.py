@@ -8,6 +8,7 @@ if the NEURON compiler (nrnivmodl/mknrndll) is not available.
 import importlib.util
 import multiprocessing as mp
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -209,6 +210,28 @@ class TestNeuronSimulatorInit:
         assert simulator._v_init == -80.0
         assert simulator.connectome_name == "test_connectome"
         assert os.path.isdir(simulator._neuron_workdir)
+
+    def test_failed_compilation_raises(self, tmp_path, monkeypatch):
+        """A failing NEURON compiler stops the run with a clear message."""
+        from ossdbs.axon_processing import neuron_model
+
+        pathways_dict = {
+            "Axon_Model_Type": "McNeal1976",
+            "connectome_name": "test",
+            "axon_diams": [3.0],
+            "n_Ranvier": [5],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        simulator = neuron_model.McNeal1976(pathways_dict, str(tmp_path))
+        monkeypatch.setattr(
+            neuron_model.subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(args, 1),
+        )
+
+        with pytest.raises(RuntimeError, match="Compiling the NEURON mechanisms"):
+            simulator.compile_neuron_files()
 
     @requires_neuron
     def test_mcneal1976_init(self, tmp_path):
@@ -958,6 +981,24 @@ class TestMRG2002Upsampling:
         assert v_upsampled.shape[0] == axon_morphology.n_segments
         assert v_upsampled.shape[1] == n_time_steps
 
+    @pytest.mark.parametrize("fiber_diam", [3.0, 5.7])
+    def test_linear_potential_is_kept(self, fiber_diam):
+        """A potential that is linear along the axon stays linear."""
+        from ossdbs.axon_processing.axon_models import AxonMorphologyMRG2002
+        from ossdbs.axon_processing.neuron_model import MRG2002
+
+        full = AxonMorphologyMRG2002()
+        full.update_axon_morphology(fiber_diam, n_Ranvier=5)
+        downsampled = AxonMorphologyMRG2002(downsampled=True)
+        downsampled.update_axon_morphology(fiber_diam, n_Ranvier=5)
+
+        upsampled = MRG2002.upsample_voltage(
+            None, downsampled.compartment_positions()[:, None], fiber_diam, full
+        )
+        np.testing.assert_allclose(
+            upsampled[:, 0], full.compartment_positions(), atol=1e-12
+        )
+
 
 def _time_domain_solution(axon_file, td_file, n_time_steps=20):
     """Zero potential on allocated axons, laid out as Pathway writes it."""
@@ -1105,3 +1146,103 @@ class TestPathwayMatching:
             simulator.process_pathways(
                 simulator.load_solution(str(allocation / "td.h5"))
             )
+
+    @requires_neuron
+    def test_other_node_spacing(self, allocation, caplog):
+        from ossdbs.axon_processing import get_neuron_model
+        from ossdbs.axon_processing.allocated_axons import read_axon_parameters
+
+        # axons twice as long as allocated
+        with h5py.File(allocation / "td.h5", "a") as td:
+            for name, axon in td["BA6"].items():
+                if name.startswith("axon"):
+                    axon["Points[mm]"][...] *= 2
+        parameters = read_axon_parameters(
+            allocation / "Allocated_axons_parameters.json"
+        )
+        simulator = get_neuron_model("MRG2002", parameters, str(allocation / "pam"))
+        simulator.process_pathways(simulator.load_solution(str(allocation / "td.h5")))
+
+        assert re.search(r"'BA6': .* apart, but 0\.278 mm", caplog.text)
+        assert "'DRTT'" not in caplog.text
+
+
+# Builds the cell of a NEURON template as OSS-DBS does, plays the value k + 1
+# as waveform k with the template's own stimul(), and prints, for every
+# section, the waveform it got and its distance (um) along the axon from the
+# middle of the first node. Runs in its own process: NEURON loads a hoc file
+# only once.
+_CELL_SCRIPT = """
+import json, os, sys
+import neuron
+from neuron import h
+workdir, hoc_file, extra_initialization = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+neuron.load_mechanisms(workdir)
+h.load_file(os.path.join(workdir, hoc_file))
+if extra_initialization:
+    h.deletenodes(); h.createnodes(); h.dependent_var(); h.initialize()
+for k in range(len(h.wf)):
+    h.wf[k] = h.Vector([k + 1.0] * 3)
+h.stimul()
+h.distance(0, 0.5, sec=h.node[0])
+print(json.dumps([
+    [round(sec(0.5).e_extracellular) - 1, h.distance(1, 0.5, sec=sec)]
+    for sec in h.allsec()
+]))
+"""
+
+
+class TestNeuronGeometry:
+    """The NEURON cell must have its compartments where Python has them."""
+
+    @requires_neuron
+    @pytest.mark.parametrize(
+        ("model", "fiber_diam"),
+        [("MRG2002", 3.0), ("MRG2002", 5.7), ("McNeal1976", 3.0)],
+    )
+    def test_compartment_positions(self, tmp_path, model, fiber_diam):
+        """Each potential reaches the compartment where it was computed."""
+        import json
+
+        from ossdbs.axon_processing import axon_models, neuron_model
+
+        n_ranvier = 5
+        pathways_dict = {
+            "Axon_Model_Type": model,
+            "connectome_name": "test",
+            "axon_diams": [fiber_diam],
+            "n_Ranvier": [n_ranvier],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        output_path = str(tmp_path / "output")
+        os.makedirs(output_path)
+        simulator = getattr(neuron_model, model)(pathways_dict, output_path)
+        morphology = getattr(axon_models, f"AxonMorphology{model}")()
+        morphology.update_axon_morphology(fiber_diam, n_Ranvier=n_ranvier)
+        simulator.modify_hoc_file(n_ranvier, 1000, morphology)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _CELL_SCRIPT,
+                simulator._neuron_workdir,
+                simulator.hoc_file,
+                "1" if simulator._extra_initialization else "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        sections = json.loads(result.stdout.strip().splitlines()[-1])
+
+        # every section is part of the cable and gets exactly one potential
+        waveforms = sorted(k for k, _ in sections)
+        assert waveforms == list(range(morphology.n_segments))
+        positions = dict(sections)
+        np.testing.assert_allclose(
+            [positions[k] for k in waveforms],
+            morphology.compartment_positions() * 1e3,
+            atol=1e-6,
+        )

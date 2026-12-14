@@ -19,9 +19,9 @@ The input formats are described in the documentation page *Axon models*
   settings file
 - `oss_dbs_parameters.json`, `Allocated_axons.h5`,
   `Allocated_axons_parameters.json`: stages 2 and 3 for three pathways
-  (McNeal1976 axons). The axons and the MRI
-  (`../ConvergenceStudy/PAM/segmask.nii.gz`) are those of the convergence
-  study.
+  (McNeal1976 axons, 3.0 um, 43 nodes of Ranvier). The axons were allocated
+  on the axons of the convergence study, the MRI is the convergence study's
+  (`../ConvergenceStudy/PAM/segmask.nii.gz`).
 - `NEURON_Test/`, `NEURON_McNeal_Test/`: stage 3 as Python scripts
 - `NEURON_MRG_Test/`: all three stages with the MRG2002 model, on the same
   three pathways (see below)
@@ -61,6 +61,7 @@ This computes the potential along the axons of `Allocated_axons.h5`
 (`PointModel.Pathway.FileName`) and writes it to
 `Results_rh/oss_time_result_PAM.h5`. Axons (partially) outside the
 computational domain are not simulated; their number is logged per pathway.
+It needs about 8.5 GB of memory.
 
 ## Stage 3: Pathway activation
 
@@ -96,9 +97,8 @@ uv run bash test.sh
 This runs
 
 1. `make_fibers.py`: every fourth of the bundled McNeal1976 axons becomes a
-   fiber (`fibers.mat`). Fewer axons keep the memory of the field
-   computation at that of the McNeal1976 example (about 5 GB); it grows with
-   the number of points.
+   fiber (`fibers.mat`). The memory of the field computation grows with the
+   number of points; with fewer axons it stays at about 5 GB.
 2. `prepareaxonmodel . --hemi_side 0 --description_file allocation.json`:
    MRG2002 axons (3.0 um, 6.5 mm, which gives 23 nodes of Ranvier) are
    centered on the active contacts 2 to 4.

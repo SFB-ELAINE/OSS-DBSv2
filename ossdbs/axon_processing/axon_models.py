@@ -50,16 +50,17 @@ class AxonMorphology(ABC):
 
     @property
     def axon_length(self):
-        """Length of axon."""
-        return self._axon_length
+        """Length of axon, from the first to the last node of Ranvier."""
+        return (self.n_Ranvier - 1) * self.node_step
 
     @axon_length.setter
     def axon_length(self, value):
-        self._axon_length = value
-        expected_n_Ranvier = int(value / self.node_step)
-        if not self.n_Ranvier == expected_n_Ranvier:
-            # Updating number of Ranviers to match axon length
-            self.n_Ranvier = expected_n_Ranvier
+        """Set the number of nodes of Ranvier from a length.
+
+        One node per node step that fits into the length, made odd. The small
+        tolerance stops rounding errors from losing a node step.
+        """
+        self.n_Ranvier = int(value / self.node_step + 1e-9)
 
     @property
     def n_Ranvier(self):
@@ -71,8 +72,6 @@ class AxonMorphology(ABC):
         # must be an odd number!
         if value % 2 == 0:
             value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
         self._n_Ranvier = value
 
     @property
@@ -97,6 +96,16 @@ class AxonMorphology(ABC):
         numpy.ndarray
 
         """
+
+    def compartment_positions(self) -> np.ndarray:
+        """Distances (mm) of all compartments from the first node of Ranvier.
+
+        The distances are measured along the axon, in the order in which the
+        compartments are stored and their potentials passed to NEURON.
+        """
+        local = np.concatenate([[0.0], self.get_local_compartment_coords()])
+        internodes = np.arange(self.n_Ranvier - 1)[:, None] * self.node_step + local
+        return np.append(internodes.ravel(), (self.n_Ranvier - 1) * self.node_step)
 
     @property
     def n_comp(self):
@@ -211,15 +220,11 @@ class AxonMorphologyMRG2002(AxonMorphology):
     @AxonMorphology.n_Ranvier.setter
     def n_Ranvier(self, value):
         """Nodes of Ranvier."""
-        # must be an odd number!
-        if value % 2 == 0:
-            value -= 1
-            # update axon length
-            self.axon_length = value * self.node_step
-        self._n_Ranvier = value
-        # MRG2002 specific code
-        self.n_para1 = (self.para1_nodes * self.n_Ranvier - 1) / (21 - 1)
-        self.n_para2 = (self.para2_nodes * self.n_Ranvier - 1) / (21 - 1)
+        AxonMorphology.n_Ranvier.fset(self, value)
+        # MRG2002 specific code: paranodal compartments of all internodes
+        n_internodes = self.n_Ranvier - 1
+        self.n_para1 = self.para1_nodes * n_internodes // (self.ranvier_nodes - 1)
+        self.n_para2 = self.para2_nodes * n_internodes // (self.ranvier_nodes - 1)
 
     def get_n_comp(self, downsampled):
         """Get number of compartments depending on sampling."""
@@ -291,13 +296,14 @@ class AxonMorphologyMRG2002(AxonMorphology):
 
         self.n_comp = self.get_n_comp(self.downsampled)
 
-        tmp_inter_length = (
-            self.node_step - 2 * self.para1_length - 2 * self.para2_length * 2
-        )
-        if self.fiber_diam >= 5.7:
-            self.inter_length = tmp_inter_length / 6
-        else:
-            self.inter_length = tmp_inter_length / 3
+        # node - MYSA - FLUT - n_inter * STIN - FLUT - MYSA - node
+        self.n_inter = self.inter_nodes // (self.ranvier_nodes - 1)
+        self.inter_length = (
+            self.node_step
+            - self.ranvier_length
+            - 2 * self.para1_length
+            - 2 * self.para2_length
+        ) / self.n_inter
         # check what was provided, axon_length takes precedence
         if axon_length is not None:
             self.axon_length = axon_length
@@ -387,7 +393,15 @@ class AxonMorphologyMRG2002(AxonMorphology):
 
 
 class AxonMorphologyMcNeal1976(AxonMorphology):
-    """Axon morphology class for the McNeal1976 model."""
+    """Axon morphology class for the McNeal1976 model.
+
+    The values below are written to the NEURON template (axon5.hoc).
+    """
+
+    # length of an internode / fiber diameter
+    internode_ratio = 100.0
+    # length of a node of Ranvier in mm
+    node_length = 2.5e-3
 
     @property
     def n_comp(self):
@@ -397,8 +411,8 @@ class AxonMorphologyMcNeal1976(AxonMorphology):
 
     @property
     def node_step(self):
-        """Node step."""
-        return self.fiber_diam * 0.2
+        """Distance between the middles of two nodes of Ranvier in mm."""
+        return self.internode_ratio * self.fiber_diam * 1e-3 + self.node_length
 
     @node_step.setter
     def node_step(self, value):

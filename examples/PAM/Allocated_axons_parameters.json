@@ -1,6 +1,6 @@
 {
     "pathway_names": ["BA6", "BA8", "DRTT_v1"],
-    "n_Ranvier": [23, 23, 23],
+    "n_Ranvier": [43, 43, 43],
     "axon_diams": [3.0, 3.0, 3.0],
     "Axon_Model_Type": "McNeal1976",
     "Name_prepared_neuron_array": "Allocated_axons.h5",
