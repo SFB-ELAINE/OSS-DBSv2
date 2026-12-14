@@ -19,6 +19,11 @@ from ossdbs.axon_processing.axon_models import (
     AxonMorphologyMRG2002,
 )
 from ossdbs.axon_processing.fibers import AxonInputError
+from tests.matlab_files import (
+    CONTACTS,
+    straight_fibers,
+    write_leaddbs_parameters,
+)
 
 
 class TestAxonMorphologyMRG2002:
@@ -373,11 +378,11 @@ class TestAxonModelsInit:
         assert model.oss_sim_folder == "OSS_sim_files_lh"
 
     def test_unsupported_file_format_raises(self, tmp_path):
-        """Test that unsupported file format raises NotImplementedError."""
+        """Test that an unsupported file format raises AxonInputError."""
         txt_file = tmp_path / "config.txt"
         txt_file.write_text("invalid content")
 
-        with pytest.raises(NotImplementedError, match="Unsupported input format"):
+        with pytest.raises(AxonInputError, match="Unsupported input format"):
             AxonModels(str(tmp_path), 0, str(txt_file))
 
 
@@ -483,21 +488,6 @@ class TestSelectAxonMorphologyModel:
         assert isinstance(morph, AxonMorphologyMcNeal1976)
 
 
-def _straight_fibers(x_offsets, length=30.0, step=0.5, ids=None):
-    """Lead-DBS fields for straight fibers along z, centered at z=0."""
-    n_points = int(length / step) + 1
-    z = np.linspace(-length / 2, length / 2, n_points)
-    if ids is None:
-        ids = np.arange(1, len(x_offsets) + 1)
-    points = [
-        np.column_stack([np.full(n_points, x), np.zeros(n_points), z])
-        for x in x_offsets
-    ]
-    idx = np.full(len(x_offsets), n_points)
-    fibers = np.column_stack([np.vstack(points), np.repeat(ids, idx)])
-    return {"fibers": fibers, "idx": idx[:, None], "origNum": 10 * len(x_offsets)}
-
-
 class TestConvertFibersToAxons:
     """End-to-end tests for AxonModels.convert_fibers_to_axons."""
 
@@ -517,7 +507,7 @@ class TestConvertFibersToAxons:
         return json.loads((tmp_path / "Allocated_axons_parameters.json").read_text())
 
     def test_single_pathway(self, tmp_path):
-        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0, 1.0, 2.0]))
+        scipy.io.savemat(tmp_path / "tract.mat", straight_fibers([0.0, 1.0, 2.0]))
 
         params = self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
 
@@ -536,8 +526,8 @@ class TestConvertFibersToAxons:
         scipy.io.savemat(
             tmp_path / "tracts.mat",
             {
-                "DRTT": _straight_fibers([0.0, 1.0]),
-                "BA6": _straight_fibers([2.0]),
+                "DRTT": straight_fibers([0.0, 1.0]),
+                "BA6": straight_fibers([2.0]),
                 "empty": {"fibers": np.empty((0, 0)), "idx": np.empty((0, 0))},
             },
         )
@@ -558,8 +548,8 @@ class TestConvertFibersToAxons:
             assert sorted(file) == ["BA6", "DRTT"]
 
     def test_one_file_per_pathway(self, tmp_path):
-        scipy.io.savemat(tmp_path / "a.mat", _straight_fibers([0.0, 1.0]))
-        scipy.io.savemat(tmp_path / "b.mat", _straight_fibers([2.0]))
+        scipy.io.savemat(tmp_path / "a.mat", straight_fibers([0.0, 1.0]))
+        scipy.io.savemat(tmp_path / "b.mat", straight_fibers([2.0]))
 
         params = self._run(
             tmp_path,
@@ -573,7 +563,7 @@ class TestConvertFibersToAxons:
             assert sorted(file) == ["a", "b"]
 
     def test_short_fibers_skipped_and_ids_kept(self, tmp_path):
-        fields = _straight_fibers([0.0, 1.0, 2.0], ids=[4, 7, 9])
+        fields = straight_fibers([0.0, 1.0, 2.0], ids=[4, 7, 9])
         # shorten the middle fiber to 5 mm, shorter than the 10 mm axon
         n_points = int(fields["idx"][0, 0])
         keep = np.ones(len(fields["fibers"]), dtype=bool)
@@ -592,7 +582,7 @@ class TestConvertFibersToAxons:
             ]
 
     def test_rerun_overwrites_output(self, tmp_path):
-        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0, 1.0]))
+        scipy.io.savemat(tmp_path / "tract.mat", straight_fibers([0.0, 1.0]))
 
         self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
         params = self._run(tmp_path, pathway_mat_file=[str(tmp_path / "tract.mat")])
@@ -602,7 +592,7 @@ class TestConvertFibersToAxons:
             assert sorted(file["tract"]) == ["axon0", "axon1"]
 
     def test_invalid_fiber_file_writes_nothing(self, tmp_path):
-        fields = _straight_fibers([0.0])
+        fields = straight_fibers([0.0])
         del fields["idx"]
         scipy.io.savemat(tmp_path / "tract.mat", fields)
 
@@ -612,7 +602,7 @@ class TestConvertFibersToAxons:
 
     def test_number_of_files_must_match_pathways(self, tmp_path):
         for name in ("a", "b"):
-            scipy.io.savemat(tmp_path / f"{name}.mat", _straight_fibers([0.0]))
+            scipy.io.savemat(tmp_path / f"{name}.mat", straight_fibers([0.0]))
 
         with pytest.raises(AxonInputError, match="one file per pathway"):
             self._run(
@@ -624,11 +614,122 @@ class TestConvertFibersToAxons:
             )
 
     def test_one_diameter_per_pathway_required(self, tmp_path):
-        scipy.io.savemat(tmp_path / "tract.mat", _straight_fibers([0.0]))
+        scipy.io.savemat(tmp_path / "tract.mat", straight_fibers([0.0]))
 
         with pytest.raises(AxonInputError, match="One diameter and one length"):
             self._run(
                 tmp_path,
                 pathway_mat_file=[str(tmp_path / "tract.mat")],
+                projection_names=["tract"],
                 axon_diams_all=[3.0, 5.7],
             )
+
+    def test_projection_names_required_for_several_pathways_in_one_file(self, tmp_path):
+        scipy.io.savemat(tmp_path / "tract.mat", straight_fibers([0.0]))
+
+        with pytest.raises(AxonInputError, match="'projection_names' is required"):
+            self._run(
+                tmp_path,
+                pathway_mat_file=[str(tmp_path / "tract.mat")],
+                axon_diams_all=[3.0, 5.7],
+                axon_lengths_all=[10.0, 10.0],
+            )
+
+    def test_parameter_file_next_to_output_without_folder(self, tmp_path, monkeypatch):
+        """An output file without folder is written to the working directory."""
+        monkeypatch.chdir(tmp_path)
+        scipy.io.savemat(tmp_path / "tract.mat", straight_fibers([0.0]))
+
+        params = self._run(
+            tmp_path,
+            pathway_mat_file=["tract.mat"],
+            combined_h5_file="Allocated_axons",
+        )
+
+        assert params["Name_prepared_neuron_array"] == "Allocated_axons.h5"
+        assert (tmp_path / "Allocated_axons.h5").is_file()
+
+
+class TestImportLeadDBS:
+    """Tests for reading oss-dbs_parameters.mat written by Lead-DBS."""
+
+    @pytest.mark.parametrize(
+        "connectome_folder",
+        ["PetersenLUIC", "DBS Tractography Atlas v2.1 (Rajamani 2024)"],
+    )
+    def test_multitract_connectome_folder(self, tmp_path, connectome_folder):
+        write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat",
+            f"Multi-Tract: {connectome_folder}",
+            ["DRTT", "BA6"],
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        assert model.pathway_mat_file == [
+            str(tmp_path / connectome_folder / "data1.mat")
+        ]
+        assert model.projection_names == ["DRTT", "BA6"]
+
+    def test_connectome_folder_with_spaces(self, tmp_path):
+        name = "HCP 32 MGH (Horn 2017)"
+        write_leaddbs_parameters(tmp_path / "oss-dbs_parameters.mat", name)
+
+        model = AxonModels(str(tmp_path), 1, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        assert model.pathway_mat_file == [str(tmp_path / name / "data2.mat")]
+        assert model.projection_names == ["default"]
+
+    def test_active_contacts_center_axons(self, tmp_path):
+        write_leaddbs_parameters(tmp_path / "oss-dbs_parameters.mat", "MyConnectome")
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        np.testing.assert_array_equal(model.centering_coordinates, [CONTACTS[1]])
+
+    @pytest.mark.parametrize(
+        ("rows", "active_contacts"),
+        [
+            (["nan,-1.0,0.0"], [1]),
+            (["nan,-1.0,0.0", "0.0,0.0,2.0"], [1, 2]),
+        ],
+    )
+    def test_stimsets_protocols(self, tmp_path, rows, active_contacts):
+        write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat", "MyConnectome", stimsets=True
+        )
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        (tmp_path / "OSS_sim_files_rh" / "Current_protocols_0.csv").write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+
+        np.testing.assert_array_equal(
+            model.centering_coordinates, CONTACTS[active_contacts]
+        )
+
+    def test_allocation_from_leaddbs_multitract(self, tmp_path):
+        """Lead-DBS route end to end, with a connectome name containing spaces."""
+        connectome_folder = "DBS Tractography Atlas v2.1 (Rajamani 2024)"
+        write_leaddbs_parameters(
+            tmp_path / "oss-dbs_parameters.mat",
+            f"Multi-Tract: {connectome_folder}",
+            ["DRTT", "BA6"],
+        )
+        (tmp_path / connectome_folder).mkdir()
+        (tmp_path / "OSS_sim_files_rh").mkdir()
+        scipy.io.savemat(
+            tmp_path / connectome_folder / "data1.mat",
+            {"DRTT": straight_fibers([0.0, 1.0]), "BA6": straight_fibers([2.0])},
+        )
+
+        model = AxonModels(str(tmp_path), 0, str(tmp_path / "oss-dbs_parameters.mat"))
+        model.convert_fibers_to_axons()
+
+        output = tmp_path / "OSS_sim_files_rh"
+        params = json.loads((output / "Allocated_axons_parameters.json").read_text())
+        assert params["N_seeded_neurons"] == [2, 1]
+        assert params["connectome_name"] == f"Multi-Tract: {connectome_folder}"
+        with h5py.File(output / "Allocated_axons.h5") as file:
+            assert sorted(file) == ["BA6", "DRTT"]

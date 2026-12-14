@@ -558,3 +558,48 @@ class TestRunPAM:
 
         with pytest.raises(ValueError, match="StimSetsFile or a CurrentVector"):
             run_PAM(settings)
+
+    @pytest.mark.skipif(not PAM_AVAILABLE, reason="neuron not installed")
+    @patch("ossdbs.axon_processing.get_neuron_model")
+    @pytest.mark.parametrize(
+        "rows",
+        [["nan,-1.0,0.0"], ["nan,-1.0,0.0", "0.0,0.0,2.0"]],
+        ids=["one_protocol", "two_protocols"],
+    )
+    def test_pam_with_stimsets_file(self, mock_get_neuron_model, tmp_path, rows):
+        """Test PAM with a StimSets file, including a file with one protocol."""
+        from ossdbs.api import run_PAM
+
+        pathway_file = tmp_path / "pathway.json"
+        pathway_file.write_text('{"Axon_Model_Type": "MRG2002"}')
+        stimsets_file = tmp_path / "Current_protocols_0.csv"
+        stimsets_file.write_text(
+            "Contact_0,Contact_1,Contact_2\n" + "\n".join(rows) + "\n"
+        )
+
+        settings = {
+            "PathwayFile": str(pathway_file),
+            "OutputPath": str(tmp_path / "output"),
+            "StimSets": {"Active": True, "StimSetsFile": str(stimsets_file)},
+            "Scaling": 1.0,
+        }
+
+        mock_model = MagicMock()
+        mock_get_neuron_model.return_value = mock_model
+
+        run_PAM(settings)
+
+        # one unit solution per contact
+        (files,) = mock_model.load_unit_solutions.call_args.args
+        assert len(files) == 3
+        # currents in mA are converted to A, NaN means no current
+        scaling_vectors = [
+            call.args[1]
+            for call in mock_model.superimpose_unit_solutions.call_args_list
+        ]
+        expected = [[0, -1e-3, 0.0], [0.0, 0.0, 2e-3]][: len(rows)]
+        assert scaling_vectors == expected
+        assert [
+            call.kwargs["scaling_index"]
+            for call in mock_model.process_pathways.call_args_list
+        ] == list(range(len(rows)))
