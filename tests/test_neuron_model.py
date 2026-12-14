@@ -211,6 +211,28 @@ class TestNeuronSimulatorInit:
         assert simulator.connectome_name == "test_connectome"
         assert os.path.isdir(simulator._neuron_workdir)
 
+    def test_failed_compilation_raises(self, tmp_path, monkeypatch):
+        """A failing NEURON compiler stops the run with a clear message."""
+        from ossdbs.axon_processing import neuron_model
+
+        pathways_dict = {
+            "Axon_Model_Type": "McNeal1976",
+            "connectome_name": "test",
+            "axon_diams": [3.0],
+            "n_Ranvier": [5],
+            "N_seeded_neurons": [1],
+            "N_orig_neurons": [1],
+        }
+        simulator = neuron_model.McNeal1976(pathways_dict, str(tmp_path))
+        monkeypatch.setattr(
+            neuron_model.subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(args, 1),
+        )
+
+        with pytest.raises(RuntimeError, match="Compiling the NEURON mechanisms"):
+            simulator.compile_neuron_files()
+
     @requires_neuron
     def test_mcneal1976_init(self, tmp_path):
         """Test McNeal1976 simulator initialization."""

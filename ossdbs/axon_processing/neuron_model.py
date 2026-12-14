@@ -300,15 +300,22 @@ class NeuronSimulator(ABC):
     def compile_neuron_files(self):
         """Compile a NEURON file."""
         _logger.info("Compile NEURON executable")
+        workdir = os.path.abspath(self._neuron_workdir)
         # On Windows, .BAT files need shell=True to run via subprocess
-        subprocess.run(
+        result = subprocess.run(
             self.neuron_executable,
             # do not change! causes OSError
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
-            cwd=os.path.abspath(self._neuron_workdir),
+            cwd=workdir,
             shell=(sys.platform == "win32"),
         )
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"Compiling the NEURON mechanisms failed (exit code "
+                f"{result.returncode}). Run {self.neuron_executable} in {workdir} "
+                "to see the error."
+            )
         _logger.info("Load mechanisms into environment")
         # TODO should be written in a safer way
         try:
@@ -832,7 +839,7 @@ class MRG2002(NeuronSimulator):
 
         # check that all parameters are in dict
         if not set(info_to_update) == set(parameters_dict.keys()):
-            raise ValueError("Need to provide all parameters: {info_to_update}")
+            raise ValueError(f"Need to provide all parameters: {info_to_update}")
 
         hoc_file = fileinput.input(
             files=os.path.join(self._neuron_workdir, "axon4pyfull.hoc"), inplace=1
@@ -920,7 +927,7 @@ class McNeal1976(NeuronSimulator):
         geometry_info = ["fiber_diam", "internode_ratio", "node_length"]
 
         if not set(info_to_update + geometry_info) == set(parameters_dict.keys()):
-            raise ValueError("Need to provide all parameters: {info_to_update}")
+            raise ValueError(f"Need to provide all parameters: {info_to_update}")
 
         hoc_file = fileinput.input(
             files=os.path.join(self._neuron_workdir, "init_B5_extracellular.hoc"),
